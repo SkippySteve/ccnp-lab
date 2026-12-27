@@ -45,9 +45,44 @@ If FRRouting is running, save any router changes you need and run `./lab down` b
 
 You can also pass the extracted ISO or the L3 archive named `iol-xe-17-18-02.tar.gz`. This profile does not support the supplemental ISO, IOSv QCOW2, serial variants or IOL-L2 switch images.
 
-The first run can take a while. The launcher streams the ISO and stages just the L3 archive under .vm on the desktop. It checks the Docker manifest structure. It leaves the original media in place. Ansible copies the router archive into Debian, fetches the checksum-pinned vrnetlab recipe, builds `vrnetlab/cisco_iol:17.18.02` locally and verifies the image exists. Docker downloads public build dependencies from Amazon ECR, GitHub, Go module servers and Debian. It never pushes your local router image. The launcher does not authenticate the supplied Cisco media, so use only trusted originals.
+The first run can take a while. The three-router launcher streams the ISO and stages just the L3 archive under .vm on the desktop. It checks the Docker manifest structure. It leaves the original media in place. Ansible copies the router archive into Debian, fetches the checksum-pinned vrnetlab recipe, builds `vrnetlab/cisco_iol:17.18.02` locally and verifies the image exists. Docker downloads public build dependencies from Amazon ECR, GitHub, Go module servers and Debian. It never pushes your local router image. The launcher does not authenticate the supplied Cisco media, so use only trusted originals.
 
 Ansible runs `netlab up` and waits for two FULL neighbors per router, then checks three loopback pings for 100% success. Look for “Baseline verified” in the recap. Open separate terminals and run `./lab r1`, `./lab r2` and `./lab r3` from the project directory. On subsequent starts, `./lab up` reuses the cached media. After staging you can also run `ansible-playbook -i inventory.yml site.yml` directly.
+
+## Five-node Cisco switching lab
+
+The optional [switch topology](topology-switches.yml) keeps the three OSPF links and adds two Cisco IOL-L2 switches. The new LAN runs outside OSPF, so a successful ping across VLAN 10 tests the switched path.
+
+```text
+                     R2
+                    /  \
+                   /    \
+                 R1------R3       OSPF area 0
+             E0/3 |      | E0/3   192.168.10.1 and 192.168.10.3
+             E0/1 |      | E0/1   Access VLAN 10
+                 SW1====SW2       E0/2 and E0/3 are separate trunks
+```
+
+Start with licensed media containing both IOL images. If another topology is running, save your changes first. On Cisco, run `./lab play backup.yml` before `./lab down`. Changing profiles recreates the devices.
+
+```bash
+./lab switches ~/Downloads/refplat-20260409-fcs-iso.zip
+./lab check
+./lab play switches.yml
+./lab sw2
+```
+
+You can also supply the FCS ISO. If the L3 archive is already cached, use `./lab switches /path/to/ioll2-xe-17-18-02.tar.gz`. On subsequent starts, use `./lab switches` without a path. Use `./lab up` for the original three-router topology after bringing the switch lab down.
+
+On SW2, inspect both trunks and the Rapid PVST+ roles.
+
+```text
+show interfaces trunk
+show spanning-tree vlan 10
+show spanning-tree vlan 20
+```
+
+SW1 has the lower bridge priority. Both trunks carry VLANs 10 and 20. VLAN 20 has no endpoints. For a failover exercise, identify the forwarding trunk on SW2, shut it down, then check that the alternate takes over. On R1, run `ping 192.168.10.3 source 192.168.10.1`. Restore the trunk with `no shutdown` before running `./lab check`. Leave Ethernet0/0 alone on all five devices.
 
 ## Cisco IOS exercise
 
@@ -90,23 +125,70 @@ exit
 
 Back on the desktop, run `./lab check`.
 
+## Run Ansible playbooks from your desktop
+
+Start Cisco IOL with `./lab up` or `./lab switches`. Run these commands in the project directory on your desktop. The first two list the available playbooks and check the live OSPF neighbors and routes.
+
+```bash
+./lab play
+./lab play verify.yml
+./lab play backup.yml
+./lab play loopbacks.yml --check --diff --limit r1
+```
+
+The last command previews a description on R1's Loopback0. In check mode, `changed=1` means Ansible proposes a change. Review the printed IOS commands. To apply the description and check that a second run would leave it alone, run these commands.
+
+```bash
+./lab play loopbacks.yml --limit r1
+./lab play loopbacks.yml --check --limit r1
+```
+
+Omit `--limit r1` to label all three routers. The playbooks edit running configurations. Redeploying the topology discards those edits.
+
+### Practice OSPF path selection
+
+The supplied topology uses automatic OSPF cost on R1's Ethernet0/2. Preview the change, then raise the cost to 1000 to prefer the path through R2. After convergence, look for 10.0.0.3/32 via 10.1.0.2 in R1's routes.
+
+```bash
+./lab play ospf.yml --check --diff
+./lab play ospf.yml
+./lab play verify.yml --limit r1
+./lab play ospf.yml -e operation=restore
+./lab check
+```
+
+The restore operation removes the explicit cost. If you had set a custom cost before the exercise, reapply that value with `-e ospf_lab_cost=VALUE` instead. The verification playbook expects two FULL neighbors per router, so restore any interfaces shut down during the previous exercise first.
+
+### Backups and custom playbooks
+
+`backup.yml` saves timestamped running configurations in `~/ccnp-backups/` inside Debian. Use `./lab ssh` and `ls -l ~/ccnp-backups` to find them. They can contain credentials. Keep them private. Backups survive a lab reset or stop, but destroying the VM erases them.
+
+Add a trusted `.yml` or `.yaml` file to [automation/playbooks](automation/playbooks) and target `iol` for routers, `ioll2` for switches, or individual hosts such as `r1`. Run it by filename with `./lab play my-playbook.yml --check`. Check mode depends on module support. Review custom tasks before running them.
+
+The launcher sends non-hidden regular files in `automation/{playbooks,group_vars,host_vars,templates,roles}` to a temporary directory over SSH on each run, including Git-ignored files. It skips symlinks. Ansible uses netlab's `~/ospf/hosts.yml` and connection settings inside Debian. Local group and host variables load alongside the playbooks. Reference templates with `{{ playbook_dir }}/../templates/`. The launcher removes the temporary copy on exit. Use non-interactive options and remember that file arguments refer to paths inside Debian.
+
+New automation files stay local until you add them to the allowlist in `.gitignore`. Never commit credentials, backups or generated inventories.
+
 ## Daily controls
 
 | Desktop command | Effect |
 |---|---|
 | `./lab up` | Start Cisco IOL with the staged archive. Preserve an already active Cisco topology. |
+| `./lab switches` | Start the three routers and two switches using cached images. |
+| `./lab sw1`, `./lab sw2` | Open a switch console. |
 | `./lab frr` | Start the original FRRouting 10.7.1 topology. FRR uses eth1 and eth2. |
 | `./lab status` | Show VM and Docker status. |
 | `./lab ssh` | Open a Debian shell in ~/ospf. Inspect clab.yml, hosts.yml and node_files here. |
+| `./lab play` | List Cisco playbooks. Append a filename and Ansible options to run one. |
 | `./lab check` | Detect the platform and verify it without changing the routers. |
-| `./lab reset` | Discard router changes and redeploy the current platform from desktop YAML. |
-| `./lab down` | Remove routers and keep Debian running. Use before switching platforms or replacing media. |
-| `./lab stop` | Remove routers and power off Debian. Keep packages, local image and cache. |
+| `./lab reset` | Discard device changes and redeploy the current platform from desktop YAML. |
+| `./lab down` | Remove devices and keep Debian running. Use before switching platforms or replacing media. |
+| `./lab stop` | Remove devices and power off Debian. Keep packages, local image and cache. |
 | `./lab destroy` | After stopping, type DELETE to erase .vm including the guest, cached router archive and SSH key. |
 
-Save router configurations you need before teardown. Use `./lab down` followed by `./lab frr` or `./lab up` to switch. To replace a cached image, bring the lab down first and pass new media to up. The playbook compares the input SHA-256 and recipe revision when deciding whether to rebuild.
+Save device configurations you need before teardown. Use `./lab down` followed by `./lab frr`, `./lab up` or `./lab switches` to switch. To replace a cached image, bring the lab down first and pass new media to up. The playbook compares the input SHA-256 and recipe revision when deciding whether to rebuild.
 
-Edit topology.yml for Cisco or topology-frr.yml for FRR. The verifier and console shortcuts assume the supplied router names, addresses and links. Adapt verify-iol.yml or verify-frr.yml for other topologies. For additional Ansible practice, add reverse ping pairs to verify-iol.yml.
+Edit topology.yml for routers, topology-switches.yml for the five-node lab or topology-frr.yml for FRR. The verifier and console shortcuts assume the supplied router names, addresses and links. Adapt verify-iol.yml or verify-frr.yml for other topologies. For additional Ansible practice, add reverse ping pairs to verify-iol.yml.
 
 ## Troubleshooting
 
@@ -120,7 +202,7 @@ Edit topology.yml for Cisco or topology-frr.yml for FRR. The verifier and consol
 
 Both FRRouting 10.7.1 and Cisco IOL 17.18.02 passed live tests in a Debian 13 KVM guest. Each router formed two FULL OSPF adjacencies, and all three loopback ping checks passed. On Cisco R1, the route to 10.0.0.3/32 used 10.1.0.10 on Ethernet0/2.
 
-The live Cisco build used the L3 tar.gz archive. ZIP and ISO imports were tested with synthetic media.
+The five-node Cisco lab used local L3 and IOL-L2 tar.gz archives. SW1 was the root for VLANs 10 and 20, and SW2 blocked one redundant trunk per VLAN. R1 reached R3 across VLAN 10. ZIP and ISO imports were tested with synthetic media.
 
 [Containerlab Cisco IOL](https://containerlab.dev/manual/kinds/cisco_iol/) · [Pinned vrnetlab recipe](https://github.com/srl-labs/vrnetlab/tree/2b7ad93ada49f87543a46fead60c6a266eb46d57/cisco/iol) · [netlab](https://netlab.tools/labs/clab/)
 

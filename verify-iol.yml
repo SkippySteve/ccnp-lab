@@ -37,3 +37,39 @@
   until: ios_ping.rc == 0 and 'Success rate is 100 percent' in ios_ping.stdout
   retries: 4
   delay: 3
+
+- name: Verify the switched LAN when the five-node profile is active
+  when: "'sw1' in (running_lab.content | b64decode | from_yaml).topology.nodes"
+  block:
+    - name: Check both switch trunks
+      ansible.builtin.command:
+        chdir: /home/lab/ospf
+        argv: [/opt/netlab/bin/netlab, connect, -q, "{{ item }}", show, interfaces, trunk]
+      loop: [sw1, sw2]
+      register: trunks
+      changed_when: false
+      until: trunks.rc == 0 and (trunks.stdout | regex_findall('(?i)trunking') | length == 2)
+      retries: 6
+      delay: 3
+
+    - name: Wait for SW2 to select a root port and block one redundant link per VLAN
+      ansible.builtin.command:
+        chdir: /home/lab/ospf
+        argv: [/opt/netlab/bin/netlab, connect, -q, sw2, show, spanning-tree, vlan, "{{ item }}"]
+      loop: ['10', '20']
+      register: tree
+      changed_when: false
+      until: >-
+        tree.rc == 0 and 'Root FWD' in tree.stdout and 'Altn BLK' in tree.stdout
+      retries: 10
+      delay: 3
+
+    - name: Verify VLAN 10 forwarding from R1 to R3
+      ansible.builtin.command:
+        chdir: /home/lab/ospf
+        argv: [/opt/netlab/bin/netlab, connect, -q, r1, ping, 192.168.10.3, source, 192.168.10.1]
+      register: lan_ping
+      changed_when: false
+      until: lan_ping.rc == 0 and 'Success rate is 100 percent' in lan_ping.stdout
+      retries: 6
+      delay: 3

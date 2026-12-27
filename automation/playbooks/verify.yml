@@ -1,0 +1,18 @@
+---
+- name: Check Cisco OSPF neighbors and display learned routes
+  hosts: iol
+  gather_facts: false
+  tasks:
+    - name: Read OSPF state
+      cisco.ios.ios_command:
+        commands:
+          - show ip ospf neighbor
+          - show ip route ospf
+      register: state
+      until: (state.stdout[0] | regex_findall('(?i)FULL/') | length) == 2
+      retries: 10
+      delay: 3
+
+    - name: Show neighbors and routes
+      ansible.builtin.debug:
+        var: state.stdout_lines

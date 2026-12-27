@@ -1,0 +1,17 @@
+---
+- name: Inspect Cisco switch VLANs, trunks and spanning tree
+  hosts: ioll2
+  gather_facts: false
+  tasks:
+    - name: Read Layer 2 state
+      cisco.ios.ios_command:
+        commands:
+          - show vlan brief
+          - show interfaces trunk
+          - show spanning-tree vlan 10
+          - show spanning-tree vlan 20
+      register: switching
+
+    - name: Display switch state
+      ansible.builtin.debug:
+        var: switching.stdout_lines

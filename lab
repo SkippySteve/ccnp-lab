@@ -3,9 +3,12 @@
 import hashlib
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess as sp
 import sys
+import tarfile
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent
@@ -24,8 +27,13 @@ USAGE = """Usage: ./lab COMMAND [local-media]
  doctor   Check desktop tools and KVM permissions
  up [FCS.zip|FCS.iso|iol-xe-17-18-02.tar.gz]
           Deploy Cisco IOL in Containerlab. Supply licensed media once.
+ switches [FCS.zip|FCS.iso|ioll2-xe-17-18-02.tar.gz]
+          Deploy three Cisco routers and two IOL-L2 switches
+ sw1|sw2  Open a switch CLI in the five-node lab
  frr      Deploy the original FRRouting lab instead
  r1|r2|r3 Open a router CLI (type exit to return)
+ play NAME.yml [options]
+          Run a Cisco playbook from automation/playbooks (play lists files)
  check    Check all OSPF neighbors and loopback connectivity
  ssh      Open the Debian shell in ~/ospf
  status   Show VM and lab status
@@ -135,27 +143,88 @@ def play(file, *extra):
     run("ansible-playbook", "-i", "inventory.yml", file, *extra)
 
 
-def main(cmd, media=None):
-    if media and cmd != "up":
+def router_playbook(name, options):
+    source = ROOT / "automation"
+    books = source / "playbooks"
+    available = sorted(p.name for p in books.iterdir()
+                       if p.is_file() and not p.is_symlink()
+                       and p.suffix in (".yml", ".yaml") and not p.name.startswith("."))
+    if not name:
+        print("Usage: ./lab play NAME.yml [ansible-playbook options]")
+        print("Available:", ", ".join(available))
+        return
+    if name not in available:
+        sys.exit("Unknown playbook. Choose from: " + ", ".join(available))
+    if not running():
+        sys.exit("VM is off. Start the Cisco lab with ./lab up first.")
+
+    # Keep netlab's working directory, inventory and connection variables intact.
+    command = "set -- " + shlex.join([name, *options]) + """
+set -eu
+umask 077
+cd "$HOME/ospf"
+if ! test -f netlab.lock || ! test -s hosts.yml || ! grep -q 'kind: cisco_iol' clab.yml; then
+    echo 'A running Cisco IOL topology is required. See ./lab status.' >&2
+    exit 1
+fi
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+tar -xf - -C "$work"
+for vars in group_vars host_vars; do
+    ln -s "../$vars" "$work/playbooks/$vars"
+done
+export ANSIBLE_ROLES_PATH="$work/roles"
+export PYTHONPATH=$(/opt/netlab/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+book="$work/playbooks/$1"
+shift
+ansible-playbook -i hosts.yml "$book" "$@"
+"""
+
+    # Only send automation inputs, never the project root, VM or vendor media.
+    with tempfile.TemporaryFile() as payload:
+        with tarfile.open(fileobj=payload, mode="w") as archive:
+            for folder in ("playbooks", "group_vars", "host_vars", "templates", "roles"):
+                base = source / folder
+                if base.is_symlink() or source.is_symlink():
+                    sys.exit(f"Refusing symlinked automation directory: {base}")
+                for path in base.rglob("*"):
+                    relative = path.relative_to(source)
+                    if path.is_symlink() or any(part.startswith(".") for part in relative.parts):
+                        continue
+                    if path.is_file():
+                        archive.add(path, arcname=str(relative), recursive=False)
+        payload.seek(0)
+        run(*SSH, "lab@127.0.0.1", command, stdin=payload)
+
+
+def main(cmd, media=None, *options):
+    if cmd != "play" and (options or (media and cmd not in ("up", "switches"))):
         sys.exit(USAGE)
     if cmd in ("help", "-h", "--help"):
         print(USAGE)
         return
     if os.geteuid() == 0:
         sys.exit("Run as your regular desktop user, without sudo.")
-    if cmd == "doctor":
+    if cmd == "play":
+        router_playbook(media, options)
+    elif cmd == "doctor":
         doctor()
     elif cmd == "boot":
         boot()
-    elif cmd == "up":
-        from import_iol import stage, NAME
+    elif cmd in ("up", "switches"):
+        from import_iol import stage, NAME, SWITCH
         if media:
             print("Cisco IOL requires rights to use this software outside CML.", flush=True)
-            stage(Path(media), STATE)
+            source = Path(media)
+            if cmd == "up" or source.suffix.lower() in (".zip", ".iso"):
+                stage(source, STATE)
+            if cmd == "switches":
+                stage(source, STATE, SWITCH)
         if not (STATE / NAME).is_file():
-            sys.exit("First run requires ./lab up /path/to/refplat-20260409-fcs-iso.zip "
-                     "with rights for Containerlab, or use ./lab frr.")
-        play("site.yml")
+            sys.exit("Supply licensed FCS ZIP/ISO media or stage the router archive with ./lab up first.")
+        if cmd == "switches" and not (STATE / SWITCH).is_file():
+            sys.exit(f"First run requires ./lab switches /path/to/{SWITCH} or an FCS ZIP/ISO.")
+        play("site.yml", "-e", "lab_platform=" + ("switches" if cmd == "switches" else "iol"))
     elif cmd == "frr":
         play("site.yml", "-e", "lab_platform=frr")
     elif cmd == "destroy":
@@ -170,6 +239,10 @@ def main(cmd, media=None):
     elif cmd == "status":
         print("VM running.", flush=True)
         ssh("docker ps --format 'table {{.Names}}\t{{.Status}}' || true")
+    elif cmd in ("sw1", "sw2"):
+        ssh(f"cd ~/ospf && grep -q '^ *{cmd}:' clab.yml || "
+            "{ echo 'Start the five-node lab with ./lab switches first.' >&2; exit 1; }; "
+            f"exec /opt/netlab/bin/netlab connect {cmd}", tty=True)
     elif cmd in ("r1", "r2", "r3"):
         ssh(f"cd ~/ospf || exit 1; if grep -q cisco_iol clab.yml; then "
             f"exec /opt/netlab/bin/netlab connect {cmd}; else "
@@ -182,13 +255,14 @@ def main(cmd, media=None):
         if cmd == "reset":
             result = run(*SSH, "lab@127.0.0.1",
                          "if grep -q 'defaults.device: frr' ~/ospf/topology.yml; "
-                         "then echo frr; else echo iol; fi", capture_output=True, text=True)
+                         "then echo frr; elif grep -q '^ *sw1:' ~/ospf/topology.yml; "
+                         "then echo switches; else echo up; fi", capture_output=True, text=True)
             profile = result.stdout.strip()
-            if profile not in ("iol", "frr"):
+            if profile not in ("up", "switches", "frr"):
                 sys.exit("Could not determine current lab type.")
         ssh("if test -f ~/ospf/netlab.lock; then cd ~/ospf && /opt/netlab/bin/netlab down --cleanup; fi")
         if cmd == "reset":
-            main("frr" if profile == "frr" else "up")
+            main(profile)
         elif cmd == "stop":
             ssh("sudo systemd-run --on-active=2s /usr/bin/systemctl poweroff")
             for _ in range(60):
@@ -203,7 +277,7 @@ def main(cmd, media=None):
 
 if __name__ == "__main__":
     try:
-        main(*sys.argv[1:]) if len(sys.argv) in (2, 3) else main("help")
+        main(*sys.argv[1:]) if len(sys.argv) > 1 else main("help")
     except sp.CalledProcessError as err:
         sys.exit(err.returncode or 1)
     except (OSError, RuntimeError) as err:
