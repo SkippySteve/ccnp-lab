@@ -36,3 +36,7 @@
 !/automation/host_vars/r1.yml
 !/automation/templates/loopback.j2
 !/automation/roles/.gitkeep
+
+!/topology-switches.yml
+!/build-iol.yml
+!/automation/playbooks/switches.yml

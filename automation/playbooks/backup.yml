@@ -1,6 +1,6 @@
 ---
 - name: Back up Cisco running configurations inside the lab VM
-  hosts: iol
+  hosts: iol:ioll2
   gather_facts: false
   tasks:
     - name: Create a private directory on the controller

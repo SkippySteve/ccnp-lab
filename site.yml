@@ -7,11 +7,14 @@
     - name: Check the requested router type and local image
       ansible.builtin.assert:
         that:
-          - (lab_platform | default('iol')) in ['iol', 'frr']
+          - (lab_platform | default('iol')) in ['iol', 'frr', 'switches']
           - >-
             (lab_platform | default('iol')) == 'frr' or
             (playbook_dir ~ '/.vm/iol-xe-17-18-02.tar.gz') is file
-        fail_msg: "Run ./lab up /path/to/refplat-20260409-fcs-iso.zip first, or ./lab frr."
+          - >-
+            (lab_platform | default('iol')) != 'switches' or
+            (playbook_dir ~ '/.vm/ioll2-xe-17-18-02.tar.gz') is file
+        fail_msg: "Stage the required Cisco archives with ./lab up and ./lab switches, or use ./lab frr."
 
     - name: Prepare the Debian image and start QEMU if necessary
       ansible.builtin.command:
@@ -26,7 +29,6 @@
     platform_name: "{{ lab_platform | default('iol') }}"
     lab_dir: /home/lab/ospf
     build_dir: /home/lab/.iol-build
-    iol_file: iol-xe-17-18-02.tar.gz
     vr_revision: 2b7ad93ada49f87543a46fead60c6a266eb46d57
     clab_deb: containerlab_0.83.0_linux_amd64.deb
     clab_hash: 679bce04e29f9f96784b6415d04675bb57ab52ffac3a63277f6157ee3635b998
@@ -157,7 +159,10 @@
             that:
               - >-
                 (active_lab.content | b64decode | from_yaml).topology.nodes.r1.kind ==
-                ('cisco_iol' if platform_name == 'iol' else 'frr')
+                ('frr' if platform_name == 'frr' else 'cisco_iol')
+              - >-
+                ('sw1' in (active_lab.content | b64decode | from_yaml).topology.nodes) ==
+                (platform_name == 'switches')
             fail_msg: "A different lab is running. Save any router changes and run ./lab down before switching."
 
     - name: Sync and deploy only when the lab is down
@@ -165,15 +170,15 @@
       block:
         - name: Prepare Cisco IOL and its configuration driver
           ansible.builtin.import_tasks: cisco.yml
-          when: platform_name == 'iol'
+          when: platform_name != 'frr'
 
         - name: Copy the local topology
           ansible.builtin.copy:
-            src: "{{ 'topology.yml' if platform_name == 'iol' else 'topology-frr.yml' }}"
+            src: "{{ 'topology.yml' if platform_name == 'iol' else 'topology-' ~ platform_name ~ '.yml' }}"
             dest: "{{ lab_dir }}/topology.yml"
             mode: '0644'
 
-        - name: Start the three routers and configure OSPF
+        - name: Start and configure the selected topology
           ansible.builtin.command:
             cmd: /opt/netlab/bin/netlab up
             chdir: "{{ lab_dir }}"

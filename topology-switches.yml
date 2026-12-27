@@ -1,0 +1,38 @@
+---
+name: ospf
+provider: clab
+defaults.device: iol
+defaults.devices.iol.clab.image: vrnetlab/cisco_iol:17.18.02
+defaults.devices.ioll2.clab.image: vrnetlab/cisco_iol:L2-17.18.02
+groups:
+  routers:
+    members: [r1, r2, r3]
+    module: [ospf]
+  switches:
+    members: [sw1, sw2]
+    device: ioll2
+    module: [vlan, stp]
+    stp.protocol: pvrst
+vlans:
+  users: {id: 10, prefix: 192.168.10.0/24, mode: bridge}
+  voice: {id: 20, prefix: false, mode: bridge}
+nodes:
+  r1: {id: 1}
+  r2: {id: 2}
+  r3: {id: 3}
+  sw1: {id: 4, stp.priority: 4096}
+  sw2: {id: 5, stp.priority: 8192}
+links:
+  - r1-r2
+  - r2-r3
+  - r1-r3
+  - r1: {ospf: false}
+    sw1:
+    vlan.access: users
+  - r3: {ospf: false}
+    sw2:
+    vlan.access: users
+  - interfaces: [sw1, sw2]
+    vlan.trunk: [users, voice]
+  - interfaces: [sw1, sw2]
+    vlan.trunk: [users, voice]
