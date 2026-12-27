@@ -1,0 +1,39 @@
+---
+- name: Wait for two FULL IPv4 OSPF neighbors on every Cisco router
+  ansible.builtin.command:
+    chdir: /home/lab/ospf
+    argv: [/opt/netlab/bin/netlab, connect, -q, "{{ item }}", show, ip, ospf, neighbor]
+  loop: [r1, r2, r3]
+  register: ios_neighbors
+  changed_when: false
+  until: >-
+    ios_neighbors.rc == 0 and
+    (ios_neighbors.stdout | regex_findall('(?i)FULL/') | length == 2)
+  retries: 18
+  delay: 4
+
+- name: Show R1 Cisco OSPF neighbors
+  ansible.builtin.debug:
+    var: ios_neighbors.results[0].stdout_lines
+
+- name: Confirm loopback-to-loopback forwarding on IOS
+  ansible.builtin.command:
+    chdir: /home/lab/ospf
+    argv:
+      - /opt/netlab/bin/netlab
+      - connect
+      - -q
+      - "r{{ item.src }}"
+      - ping
+      - "10.0.0.{{ item.dst }}"
+      - source
+      - "10.0.0.{{ item.src }}"
+  loop:
+    - {src: 1, dst: 3}
+    - {src: 2, dst: 1}
+    - {src: 3, dst: 2}
+  register: ios_ping
+  changed_when: false
+  until: ios_ping.rc == 0 and 'Success rate is 100 percent' in ios_ping.stdout
+  retries: 4
+  delay: 3

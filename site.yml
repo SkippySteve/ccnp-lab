@@ -1,0 +1,189 @@
+---
+- name: Create or start the local KVM guest
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check the requested router type and local image
+      ansible.builtin.assert:
+        that:
+          - (lab_platform | default('iol')) in ['iol', 'frr']
+          - >-
+            (lab_platform | default('iol')) == 'frr' or
+            (playbook_dir ~ '/.vm/iol-xe-17-18-02.tar.gz') is file
+        fail_msg: "Run ./lab up /path/to/refplat-20260409-fcs-iso.zip first, or ./lab frr."
+
+    - name: Prepare the Debian image and start QEMU if necessary
+      ansible.builtin.command:
+        argv: ["{{ playbook_dir }}/lab", boot]
+      register: boot
+      changed_when: "'Guest started' in boot.stdout"
+
+- name: Build the disposable network lab inside Debian
+  hosts: sandbox
+  gather_facts: false
+  vars:
+    platform_name: "{{ lab_platform | default('iol') }}"
+    lab_dir: /home/lab/ospf
+    build_dir: /home/lab/.iol-build
+    iol_file: iol-xe-17-18-02.tar.gz
+    vr_revision: 2b7ad93ada49f87543a46fead60c6a266eb46d57
+    clab_deb: containerlab_0.83.0_linux_amd64.deb
+    clab_hash: 679bce04e29f9f96784b6415d04675bb57ab52ffac3a63277f6157ee3635b998
+  tasks:
+    - name: Wait for Debian's SSH and Python
+      ansible.builtin.wait_for_connection:
+        timeout: 240
+        sleep: 3
+
+    - name: Wait for cloud-init to finish resizing the disk and setting up the user
+      become: true
+      ansible.builtin.command: cloud-init status --wait
+      register: cloud
+      changed_when: false
+      failed_when: cloud.rc not in [0, 2]
+
+    - name: Show any recoverable cloud-init warnings
+      ansible.builtin.debug:
+        var: cloud.stdout_lines
+      when: cloud.rc == 2
+
+    - name: Ensure the destination is the expected guest
+      ansible.builtin.command: hostname -s
+      register: guest
+      changed_when: false
+      failed_when: guest.stdout != 'ccnp-ospf'
+
+    - name: Install the guest toolchain
+      become: true
+      block:
+        - name: Install Docker, Python, Ansible and network utilities
+          ansible.builtin.apt:
+            update_cache: true
+            cache_valid_time: 3600
+            lock_timeout: 180
+            name:
+              - ca-certificates
+              - docker.io
+              - docker-cli
+              - iproute2
+              - iptables
+              - kmod
+              - sudo
+              - curl
+              - python3-venv
+              - python3-pip
+              - ansible-core
+              - tcpdump
+              - iputils-ping
+              - procps
+              - jq
+              - xz-utils
+            state: present
+
+        - name: Enable the Docker daemon inside the guest
+          ansible.builtin.systemd_service:
+            name: docker
+            enabled: true
+            state: started
+
+        - name: Fetch the checksum-pinned Containerlab package
+          ansible.builtin.get_url:
+            url: "https://github.com/srl-labs/containerlab/releases/download/v0.83.0/{{ clab_deb }}"
+            dest: "/var/cache/{{ clab_deb }}"
+            checksum: "sha256:{{ clab_hash }}"
+            mode: '0644'
+          register: download
+          retries: 3
+          delay: 5
+          until: download is succeeded
+
+        - name: Install the local package
+          ansible.builtin.apt:
+            deb: "/var/cache/{{ clab_deb }}"
+          environment:
+            SUDO_USER: lab
+
+        - name: Allow the lab account to manage containers in this guest
+          ansible.builtin.user:
+            name: lab
+            groups: [docker, clab_admins]
+            append: true
+
+        - name: Install netlab into an isolated environment
+          ansible.builtin.pip:
+            name: networklab==26.12
+            virtualenv: /opt/netlab
+            virtualenv_command: /usr/bin/python3 -m venv
+          register: pip_result
+          retries: 3
+          delay: 4
+          until: pip_result is succeeded
+
+        - name: Put netlab on the guest user's default path
+          ansible.builtin.file:
+            src: /opt/netlab/bin/netlab
+            dest: /usr/local/bin/netlab
+            state: link
+
+    - name: Refresh SSH group membership
+      ansible.builtin.meta: reset_connection
+
+    - name: Check Docker access
+      ansible.builtin.command: docker info
+      changed_when: false
+
+    - name: Create the topology directory
+      ansible.builtin.file:
+        path: "{{ lab_dir }}"
+        state: directory
+        mode: '0750'
+
+    - name: Check whether the topology is already deployed
+      ansible.builtin.stat:
+        path: "{{ lab_dir }}/netlab.lock"
+      register: lock
+
+    - name: Protect the current lab from an in-place platform change
+      when: lock.stat.exists
+      block:
+        - name: Read active Containerlab topology
+          ansible.builtin.slurp:
+            src: "{{ lab_dir }}/clab.yml"
+          register: active_lab
+
+        - name: Fail safely if a different lab is active
+          ansible.builtin.assert:
+            that:
+              - >-
+                (active_lab.content | b64decode | from_yaml).topology.nodes.r1.kind ==
+                ('cisco_iol' if platform_name == 'iol' else 'frr')
+            fail_msg: "A different lab is running. Save any router changes and run ./lab down before switching."
+
+    - name: Sync and deploy only when the lab is down
+      when: not lock.stat.exists
+      block:
+        - name: Prepare Cisco IOL and its configuration driver
+          ansible.builtin.import_tasks: cisco.yml
+          when: platform_name == 'iol'
+
+        - name: Copy the local topology
+          ansible.builtin.copy:
+            src: "{{ 'topology.yml' if platform_name == 'iol' else 'topology-frr.yml' }}"
+            dest: "{{ lab_dir }}/topology.yml"
+            mode: '0644'
+
+        - name: Start the three routers and configure OSPF
+          ansible.builtin.command:
+            cmd: /opt/netlab/bin/netlab up
+            chdir: "{{ lab_dir }}"
+          environment:
+            PATH: /opt/netlab/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          changed_when: true
+
+    - name: Keep an existing lab intact
+      ansible.builtin.debug:
+        msg: "Found netlab.lock. Preserving the current routers. Use ./lab reset to redeploy."
+      when: lock.stat.exists
+
+- import_playbook: verify.yml

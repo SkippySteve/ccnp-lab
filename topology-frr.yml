@@ -1,0 +1,13 @@
+---
+name: ospf
+provider: clab
+defaults.device: frr
+module: [ospf]
+nodes:
+  r1: {id: 1}
+  r2: {id: 2}
+  r3: {id: 3}
+links:
+  - r1-r2
+  - r2-r3
+  - r1-r3

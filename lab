@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Small desktop front end to the Ansible playbook and one local QEMU guest."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parent
+os.chdir(ROOT)
+os.umask(0o077)
+STATE = ROOT / ".vm"
+PORT = 22222  # also set in inventory.yml
+BASE = "https://cloud.debian.org/images/cloud/trixie/latest"
+IMAGE = "debian-13-generic-amd64.qcow2"
+DISK = STATE / "lab.qcow2"
+SSH = ["ssh", "-F", "/dev/null", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+       "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
+       "-o", "UserKnownHostsFile=.vm/known_hosts", "-i", ".vm/id_ed25519",
+       "-p", str(PORT)]
+USAGE = """Usage: ./lab COMMAND [local-media]
+ doctor   Check desktop tools and KVM permissions
+ up [FCS.zip|FCS.iso|iol-xe-17-18-02.tar.gz]
+          Deploy Cisco IOL in Containerlab. Supply licensed media once.
+ frr      Deploy the original FRRouting lab instead
+ r1|r2|r3 Open a router CLI (type exit to return)
+ check    Check all OSPF neighbors and loopback connectivity
+ ssh      Open the Debian shell in ~/ospf
+ status   Show VM and lab status
+ down     Remove the topology, keep Debian running
+ reset    Discard router changes and deploy the local topology again
+ stop     Remove the topology and power off Debian, preserving installed tools
+ destroy  Delete the stopped VM and its SSH key after confirmation
+ boot     Boot the VM only (used by site.yml)"""
+
+
+def run(*cmd, **kwargs):
+    return sp.run(cmd, check=True, **kwargs)
+
+
+def ssh(command, tty=False):
+    run(*SSH, *(["-t"] if tty else []), "lab@127.0.0.1", command)
+
+
+def running():
+    try:
+        pid = int((STATE / "pid").read_text().strip())
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        return b"ccnp-ospf" in args and b"file=lab.qcow2,if=virtio,format=qcow2" in args
+    except (OSError, ValueError):
+        return False
+
+
+def doctor():
+    tools = "qemu-system-x86_64 qemu-img xorriso curl ssh ssh-keygen ansible-playbook"
+    missing = [x for x in tools.split() if not shutil.which(x)]
+    if missing:
+        print("Missing commands:", ", ".join(missing))
+    kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
+    print("KVM access:", "OK" if kvm else "unavailable (see README.md)")
+    if missing or not kvm or os.uname().machine != "x86_64":
+        sys.exit("Need x86_64 Linux, KVM and all tools listed in README.md.")
+    print("Desktop prerequisites OK.")
+
+
+def download(name, destination):
+    run("curl", "-fL", "--proto", "=https", "--retry", "3", "--connect-timeout", "20",
+        "-o", str(destination), f"{BASE}/{name}")
+
+
+def prepare():
+    if STATE.is_symlink():
+        sys.exit("Refusing a symlink at .vm")
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    if not DISK.exists():
+        print("Downloading Debian 13 and checking SHA-512...", flush=True)
+        sums = STATE / "SHA512SUMS"
+        tmp = STATE / "image.partial"
+        download("SHA512SUMS", sums)
+        hashes = [s.split()[0] for s in sums.read_text().splitlines()
+                  if len(s.split()) == 2 and s.split()[1].lstrip("*") == IMAGE]
+        if len(hashes) != 1:
+            sys.exit("Image missing from Debian manifest. Stopping.")
+        download(IMAGE, tmp)
+        with tmp.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha512").hexdigest() != hashes[0]:
+                sys.exit("Debian image checksum mismatch. Retry ./lab up.")
+        run("qemu-img", "resize", "-f", "qcow2", str(tmp), "16G")
+        tmp.replace(DISK)
+    key = STATE / "id_ed25519"
+    if not key.exists():
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key), "-C", "ccnp-lab")
+    if not (STATE / "seed.iso").exists():
+        pub = (STATE / "id_ed25519.pub").read_text().strip()
+        (STATE / "user-data").write_text(f"""#cloud-config
+users:
+  - name: lab
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: 'ALL=(ALL) NOPASSWD:ALL'
+    ssh_authorized_keys:
+      - {pub}
+ssh_pwauth: false
+disable_root: true
+growpart:
+  mode: auto
+  devices: ['/']
+resize_rootfs: true
+""")
+        (STATE / "meta-data").write_text("instance-id: ccnp-ospf-01\nlocal-hostname: ccnp-ospf\n")
+        run("xorriso", "-as", "mkisofs", "-quiet", "-output", "seed.tmp", "-V",
+            "cidata", "-J", "-R", "user-data", "meta-data", cwd=STATE)
+        (STATE / "seed.tmp").replace(STATE / "seed.iso")
+
+
+def boot():
+    if running():
+        print("Guest already running.")
+        return
+    doctor()
+    prepare()
+    (STATE / "pid").unlink(missing_ok=True)
+    run("qemu-system-x86_64", "-name", "ccnp-ospf", "-accel", "kvm", "-cpu", "host",
+        "-smp", "4", "-m", "6144", "-display", "none", "-monitor", "none",
+        "-serial", "file:console.log", "-pidfile", "pid", "-daemonize",
+        "-drive", "file=lab.qcow2,if=virtio,format=qcow2",
+        "-drive", "file=seed.iso,media=cdrom,readonly=on,format=raw",
+        "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{PORT}-:22", cwd=STATE)
+    print("Guest started. Boot log in .vm/console.log")
+
+
+def play(file, *extra):
+    run("ansible-playbook", "-i", "inventory.yml", file, *extra)
+
+
+def main(cmd, media=None):
+    if media and cmd != "up":
+        sys.exit(USAGE)
+    if cmd in ("help", "-h", "--help"):
+        print(USAGE)
+        return
+    if os.geteuid() == 0:
+        sys.exit("Run as your regular desktop user, without sudo.")
+    if cmd == "doctor":
+        doctor()
+    elif cmd == "boot":
+        boot()
+    elif cmd == "up":
+        from import_iol import stage, NAME
+        if media:
+            print("Cisco IOL requires rights to use this software outside CML.", flush=True)
+            stage(Path(media), STATE)
+        if not (STATE / NAME).is_file():
+            sys.exit("First run requires ./lab up /path/to/refplat-20260409-fcs-iso.zip "
+                     "with rights for Containerlab, or use ./lab frr.")
+        play("site.yml")
+    elif cmd == "frr":
+        play("site.yml", "-e", "lab_platform=frr")
+    elif cmd == "destroy":
+        if running() or STATE.is_symlink():
+            sys.exit("Refusing deletion. Stop the VM and check .vm first.")
+        if STATE.exists() and input(f"Delete {STATE} and all guest data? Type DELETE: ") == "DELETE":
+            shutil.rmtree(STATE)
+    elif cmd == "status" and not running():
+        print("VM stopped." if DISK.exists() else "VM not created.")
+    elif not running():
+        sys.exit("VM is off. Run ./lab up first.")
+    elif cmd == "status":
+        print("VM running.", flush=True)
+        ssh("docker ps --format 'table {{.Names}}\t{{.Status}}' || true")
+    elif cmd in ("r1", "r2", "r3"):
+        ssh(f"cd ~/ospf || exit 1; if grep -q cisco_iol clab.yml; then "
+            f"exec /opt/netlab/bin/netlab connect {cmd}; else "
+            f"exec docker exec -it clab-ospf-{cmd} vtysh; fi", tty=True)
+    elif cmd == "ssh":
+        ssh("cd ~/ospf 2>/dev/null || cd ~; exec bash -i", tty=True)
+    elif cmd == "check":
+        play("verify.yml")
+    elif cmd in ("down", "reset", "stop"):
+        if cmd == "reset":
+            result = run(*SSH, "lab@127.0.0.1",
+                         "if grep -q 'defaults.device: frr' ~/ospf/topology.yml; "
+                         "then echo frr; else echo iol; fi", capture_output=True, text=True)
+            profile = result.stdout.strip()
+            if profile not in ("iol", "frr"):
+                sys.exit("Could not determine current lab type.")
+        ssh("if test -f ~/ospf/netlab.lock; then cd ~/ospf && /opt/netlab/bin/netlab down --cleanup; fi")
+        if cmd == "reset":
+            main("frr" if profile == "frr" else "up")
+        elif cmd == "stop":
+            ssh("sudo systemd-run --on-active=2s /usr/bin/systemctl poweroff")
+            for _ in range(60):
+                if not running():
+                    print("VM powered off.")
+                    return
+                time.sleep(1)
+            sys.exit("Still running. Check .vm/console.log before retrying.")
+    else:
+        sys.exit(USAGE)
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:]) if len(sys.argv) in (2, 3) else main("help")
+    except sp.CalledProcessError as err:
+        sys.exit(err.returncode or 1)
+    except (OSError, RuntimeError) as err:
+        sys.exit(str(err))

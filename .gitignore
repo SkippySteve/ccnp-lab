@@ -1,0 +1,15 @@
+# Keep VM state, credentials, vendor media and generated files local.
+# Review each new project file before adding it to this list.
+/*
+!/.gitignore
+!/README.md
+!/lab
+!/import_iol.py
+!/inventory.yml
+!/site.yml
+!/cisco.yml
+!/topology.yml
+!/topology-frr.yml
+!/verify.yml
+!/verify-frr.yml
+!/verify-iol.yml

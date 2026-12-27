@@ -1,0 +1,29 @@
+---
+- name: Verify the three-router baseline
+  hosts: sandbox
+  gather_facts: false
+  tasks:
+    - name: Read the running Containerlab topology
+      ansible.builtin.slurp:
+        src: /home/lab/ospf/clab.yml
+      register: running_lab
+
+    - name: Identify the router platform
+      ansible.builtin.set_fact:
+        kind: "{{ (running_lab.content | b64decode | from_yaml).topology.nodes.r1.kind }}"
+
+    - name: Require a supported router type
+      ansible.builtin.assert:
+        that: kind in ['cisco_iol', 'frr']
+
+    - name: Verify Cisco IOL with IOS commands
+      ansible.builtin.import_tasks: verify-iol.yml
+      when: kind == 'cisco_iol'
+
+    - name: Verify FRRouting with vtysh
+      ansible.builtin.import_tasks: verify-frr.yml
+      when: kind == 'frr'
+
+    - name: Baseline verified
+      ansible.builtin.debug:
+        msg: "All three routers have two Full neighbors and working loopback pings. Try ./lab r1"

@@ -1,0 +1,38 @@
+---
+- name: Wait for both OSPF neighbors on each router to reach Full
+  ansible.builtin.command:
+    argv: [docker, exec, "clab-ospf-{{ item }}", vtysh, -c, show ip ospf neighbor]
+  loop: [r1, r2, r3]
+  register: neighbors
+  changed_when: false
+  until: >-
+    neighbors.rc == 0 and
+    (neighbors.stdout | regex_findall('(?i)Full/') | length == 2)
+  retries: 20
+  delay: 3
+- name: Show the OSPF neighbors on R1
+  ansible.builtin.debug:
+    var: neighbors.results[0].stdout_lines
+- name: Verify each router can ping a remote loopback from its own loopback
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "clab-ospf-r{{ item.src }}"
+      - ping
+      - -c
+      - '2'
+      - -W
+      - '2'
+      - -I
+      - "10.0.0.{{ item.src }}"
+      - "10.0.0.{{ item.dst }}"
+  loop:
+    - {src: 1, dst: 3}
+    - {src: 2, dst: 1}
+    - {src: 3, dst: 2}
+  register: ping_result
+  until: ping_result.rc == 0
+  retries: 3
+  delay: 2
+  changed_when: false

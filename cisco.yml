@@ -1,0 +1,88 @@
+---
+# Included only for Cisco IOL. All build operations happen inside the lab VM.
+- name: Install local image build tools and SSH client
+  become: true
+  ansible.builtin.apt:
+    name: [make, git, openssh-client, sshpass, gzip, tar]
+    state: present
+
+- name: Install the network driver in netlab's Python environment
+  become: true
+  ansible.builtin.pip:
+    name: ["netmiko==4.8.0", "paramiko==4.0.0"]
+    virtualenv: /opt/netlab
+  register: netmiko_install
+  retries: 3
+  delay: 5
+  until: netmiko_install is succeeded
+
+- name: Keep build files in a private guest directory
+  ansible.builtin.file:
+    path: "{{ build_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Copy the local IOL router archive to Debian
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/.vm/{{ iol_file }}"
+    dest: "{{ build_dir }}/{{ iol_file }}"
+    mode: '0600'
+- name: Compute the local image fingerprint
+  ansible.builtin.stat:
+    path: "{{ build_dir }}/{{ iol_file }}"
+    checksum_algorithm: sha256
+  register: source_copy
+
+- name: Check local Docker for the expected Cisco IOL tag
+  ansible.builtin.command: docker image inspect vrnetlab/cisco_iol:17.18.02
+  register: image
+  changed_when: false
+  failed_when: false
+
+- name: Read the source fingerprint of the last successful build
+  ansible.builtin.command: cat {{ build_dir }}/built
+  register: previous
+  changed_when: false
+  failed_when: false
+
+- name: Build the router image locally on first use or when inputs change
+  when: image.rc != 0 or previous.stdout != (vr_revision ~ '-' ~ source_copy.stat.checksum)
+  block:
+    - name: Fetch the pinned vrnetlab source release
+      ansible.builtin.get_url:
+        url: "https://codeload.github.com/srl-labs/vrnetlab/tar.gz/{{ vr_revision }}"
+        checksum: sha256:87ff1af6b68e9ed11e8f3996f124723c55582006b2f960326603d017b85dba16
+        dest: "{{ build_dir }}/vrnetlab.tgz"
+        mode: '0600'
+      register: source_download
+      until: source_download is succeeded
+      retries: 3
+      delay: 4
+
+    - name: Expand build recipes inside Debian
+      ansible.builtin.unarchive:
+        src: "{{ build_dir }}/vrnetlab.tgz"
+        dest: "{{ build_dir }}"
+        remote_src: true
+
+    - name: Link the router archive into the vrnetlab IOL build directory
+      ansible.builtin.file:
+        src: "{{ build_dir }}/{{ iol_file }}"
+        dest: "{{ build_dir }}/vrnetlab-{{ vr_revision }}/cisco/iol/{{ iol_file }}"
+        state: link
+
+    - name: Package the local IOL router for Containerlab
+      ansible.builtin.command:
+        argv: [make, docker-build, "IMAGE={{ iol_file }}", "VRNETLAB_VERION={{ vr_revision }}"]
+        chdir: "{{ build_dir }}/vrnetlab-{{ vr_revision }}/cisco/iol"
+      changed_when: true
+
+    - name: Confirm the Cisco image exists before deploying
+      ansible.builtin.command: docker image inspect vrnetlab/cisco_iol:17.18.02
+      changed_when: false
+
+    - name: Record this successful build for repeat deployments
+      ansible.builtin.copy:
+        content: "{{ vr_revision }}-{{ source_copy.stat.checksum }}"
+        dest: "{{ build_dir }}/built"
+        mode: '0600'
