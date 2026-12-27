@@ -1,0 +1,16 @@
+---
+- name: Label the existing OSPF loopbacks
+  hosts: iol
+  gather_facts: false
+  tasks:
+    - name: Set the loopback description
+      cisco.ios.ios_config:
+        parents: interface Loopback0
+        lines:
+          - "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/loopback.j2') | trim }}"
+      register: label
+
+    - name: Show proposed or applied commands
+      ansible.builtin.debug:
+        var: label.commands
+      when: label.changed

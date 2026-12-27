@@ -90,6 +90,50 @@ exit
 
 Back on the desktop, run `./lab check`.
 
+## Run Ansible playbooks from your desktop
+
+Start the Cisco IOL topology with `./lab up`. Run these commands in the project directory on your desktop. The first two list the available playbooks and check the live OSPF neighbors and routes.
+
+```bash
+./lab play
+./lab play verify.yml
+./lab play backup.yml
+./lab play loopbacks.yml --check --diff --limit r1
+```
+
+The last command previews a description on R1's Loopback0. In check mode, `changed=1` means Ansible proposes a change. Review the printed IOS commands. To apply the description and check that a second run would leave it alone, run these commands.
+
+```bash
+./lab play loopbacks.yml --limit r1
+./lab play loopbacks.yml --check --limit r1
+```
+
+Omit `--limit r1` to label all three routers. The playbooks edit running configurations. Redeploying the topology discards those edits.
+
+### Practice OSPF path selection
+
+The supplied topology uses automatic OSPF cost on R1's Ethernet0/2. Preview the change, then raise the cost to 1000 to prefer the path through R2. After convergence, look for 10.0.0.3/32 via 10.1.0.2 in R1's routes.
+
+```bash
+./lab play ospf.yml --check --diff
+./lab play ospf.yml
+./lab play verify.yml --limit r1
+./lab play ospf.yml -e operation=restore
+./lab check
+```
+
+The restore operation removes the explicit cost. If you had set a custom cost before the exercise, reapply that value with `-e ospf_lab_cost=VALUE` instead. The verification playbook expects two FULL neighbors per router, so restore any interfaces shut down during the previous exercise first.
+
+### Backups and custom playbooks
+
+`backup.yml` saves timestamped running configurations in `~/ccnp-backups/` inside Debian. Use `./lab ssh` and `ls -l ~/ccnp-backups` to find them. They can contain credentials. Keep them private. Backups survive a lab reset or stop, but destroying the VM erases them.
+
+Add a trusted `.yml` or `.yaml` file to [automation/playbooks](automation/playbooks) and target `iol` or individual hosts such as `r1`. Run it by filename with `./lab play my-playbook.yml --check`. Check mode depends on module support. Review custom tasks before running them.
+
+The launcher sends non-hidden regular files in `automation/{playbooks,group_vars,host_vars,templates,roles}` to a temporary directory over SSH on each run, including Git-ignored files. It skips symlinks. Ansible uses netlab's `~/ospf/hosts.yml` and connection settings inside Debian. Local group and host variables load alongside the playbooks. Reference templates with `{{ playbook_dir }}/../templates/`. The launcher removes the temporary copy on exit. Use non-interactive options and remember that file arguments refer to paths inside Debian.
+
+New automation files stay local until you add them to the allowlist in `.gitignore`. Never commit credentials, backups or generated inventories.
+
 ## Daily controls
 
 | Desktop command | Effect |
@@ -98,6 +142,7 @@ Back on the desktop, run `./lab check`.
 | `./lab frr` | Start the original FRRouting 10.7.1 topology. FRR uses eth1 and eth2. |
 | `./lab status` | Show VM and Docker status. |
 | `./lab ssh` | Open a Debian shell in ~/ospf. Inspect clab.yml, hosts.yml and node_files here. |
+| `./lab play` | List Cisco playbooks. Append a filename and Ansible options to run one. |
 | `./lab check` | Detect the platform and verify it without changing the routers. |
 | `./lab reset` | Discard router changes and redeploy the current platform from desktop YAML. |
 | `./lab down` | Remove routers and keep Debian running. Use before switching platforms or replacing media. |

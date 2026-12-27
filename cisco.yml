@@ -3,7 +3,7 @@
 - name: Install local image build tools and SSH client
   become: true
   ansible.builtin.apt:
-    name: [make, git, openssh-client, sshpass, gzip, tar]
+    name: [ansible, make, git, openssh-client, sshpass, gzip, tar]
     state: present
 
 - name: Install the network driver in netlab's Python environment

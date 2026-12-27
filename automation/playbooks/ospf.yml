@@ -1,0 +1,29 @@
+---
+- name: Change the cost of the direct R1 to R3 link
+  hosts: r1
+  gather_facts: false
+  tasks:
+    - name: Check the requested operation and cost
+      ansible.builtin.assert:
+        that:
+          - (operation | default('raise')) in ['raise', 'restore']
+          - 1 <= (ospf_lab_cost | int) <= 65535
+
+    - name: Read the current interface configuration
+      cisco.ios.ios_command:
+        commands:
+          - "show running-config interface {{ ospf_lab_interface }}"
+      register: current
+
+    - name: Set the exercise cost or return to the automatic cost
+      cisco.ios.ios_config:
+        parents: "interface {{ ospf_lab_interface }}"
+        lines:
+          - "{{ 'no ip ospf cost' if operation | default('raise') == 'restore' else 'ip ospf cost ' ~ (ospf_lab_cost | int) }}"
+      when: operation | default('raise') == 'raise' or 'ip ospf cost ' in current.stdout[0]
+      register: cost
+
+    - name: Show proposed or applied commands
+      ansible.builtin.debug:
+        var: cost.commands
+      when: cost.changed

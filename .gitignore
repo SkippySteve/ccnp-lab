@@ -14,3 +14,25 @@
 !/verify.yml
 !/verify-frr.yml
 !/verify-iol.yml
+
+# Only publish reviewed automation sources. Keep local overrides and backups private.
+!/automation/
+/automation/*
+!/automation/playbooks/
+/automation/playbooks/*
+!/automation/playbooks/backup.yml
+!/automation/playbooks/loopbacks.yml
+!/automation/playbooks/ospf.yml
+!/automation/playbooks/verify.yml
+!/automation/group_vars/
+!/automation/host_vars/
+!/automation/templates/
+!/automation/roles/
+/automation/group_vars/*
+/automation/host_vars/*
+/automation/templates/*
+/automation/roles/*
+!/automation/group_vars/iol.yml
+!/automation/host_vars/r1.yml
+!/automation/templates/loopback.j2
+!/automation/roles/.gitkeep

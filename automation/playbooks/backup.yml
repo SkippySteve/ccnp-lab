@@ -1,0 +1,27 @@
+---
+- name: Back up Cisco running configurations inside the lab VM
+  hosts: iol
+  gather_facts: false
+  tasks:
+    - name: Create a private directory on the controller
+      ansible.builtin.file:
+        path: /home/lab/ccnp-backups
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      run_once: true
+      when: not ansible_check_mode
+
+    - name: Save a timestamped copy of the running configuration
+      cisco.ios.ios_config:
+        backup: true
+        backup_options:
+          dir_path: /home/lab/ccnp-backups
+      register: snapshot
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Show the backup location
+      ansible.builtin.debug:
+        var: snapshot.backup_path
+      when: not ansible_check_mode
