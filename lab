@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Small desktop front end to the Ansible playbook and one local QEMU guest."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -34,6 +35,8 @@ USAGE = """Usage: ./lab COMMAND [local-media]
  r1|r2|r3 Open a router CLI (type exit to return)
  play NAME.yml [options]
           Run a Cisco playbook from automation/playbooks (play lists files)
+ gui [--no-browser|password|stop]  Open or manage Containerlab Web
+ graph [mermaid]  Open the GUI or print a Mermaid diagram
  check    Check all OSPF neighbors and loopback connectivity
  ssh      Open the Debian shell in ~/ospf
  status   Show VM and lab status
@@ -197,8 +200,57 @@ ansible-playbook -i hosts.yml "$book" "$@"
         run(*SSH, "lab@127.0.0.1", command, stdin=payload)
 
 
+GUI_URL = "http://127.0.0.1:3001"
+GUI_SOCKET = ".vm/gui.sock"
+
+
+def gui(action=None):
+    if action not in (None, "--no-browser", "stop", "password"):
+        sys.exit("Usage: ./lab gui [--no-browser|password|stop]")
+    if action == "password" and not sys.stdout.isatty():
+        sys.exit("Run ./lab gui password in an interactive terminal.")
+    control = [*SSH, "-S", GUI_SOCKET]
+    host = "lab@127.0.0.1"
+    connected = sp.run([*control, "-O", "check", host], capture_output=True).returncode == 0
+    if action == "stop" and connected:
+        run(*control, "-O", "exit", host)
+    with (ROOT / "gui.sh").open("rb") as script:
+        operation = action if action in ("password", "stop") else "start"
+        run(*SSH, host, "sh -s -- " + operation, stdin=script)
+    if operation != "start":
+        return
+    if not connected:
+        run(*control, "-M", "-fNT", "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=15", "-L", "127.0.0.1:3001:127.0.0.1:3001", host)
+    run("curl", "--noproxy", "*", "-fsS", "--max-time", "8",
+        GUI_URL + "/api/config", stdout=sp.DEVNULL)
+    print(f"Containerlab GUI: {GUI_URL}\nAPI: https://ccnp-api:8090\n"
+          "User: lab   Password: run ./lab gui password\nStop: ./lab gui stop")
+    if not action and shutil.which("xdg-open"):
+        sp.Popen(["xdg-open", GUI_URL], stdin=sp.DEVNULL, stdout=sp.DEVNULL,
+                 stderr=sp.DEVNULL, start_new_session=True)
+
+
+def mermaid():
+    # Containerlab's own Mermaid export omits interfaces, so parallel trunks look identical.
+    result = run(*SSH, "lab@127.0.0.1", """set -eu
+cd ~/ospf
+test -f netlab.lock && test -s clab.yml || { echo 'Deploy the lab first.' >&2; exit 1; }
+/opt/netlab/bin/python3 -c 'import json, sys, yaml; json.dump(yaml.safe_load(sys.stdin), sys.stdout)' < clab.yml
+""", stdout=sp.PIPE, text=True)
+    print("graph TD")
+    for link in json.loads(result.stdout)["topology"]["links"]:
+        (a, a_port), (b, b_port) = (end.split(":", 1) for end in link["endpoints"])
+        ports = f"{a_port} to {b_port}".replace("Ethernet", "E")
+        print(f'  {a} ---|"{ports}"| {b}')
+
+
 def main(cmd, media=None, *options):
-    if cmd != "play" and (options or (media and cmd not in ("up", "switches"))):
+    if cmd == "graph" and not media:
+        cmd = "gui"
+    if cmd == "graph" and media != "mermaid":
+        sys.exit("Usage: ./lab graph [mermaid]")
+    if cmd != "play" and (options or (media and cmd not in ("up", "switches", "graph", "gui"))):
         sys.exit(USAGE)
     if cmd in ("help", "-h", "--help"):
         print(USAGE)
@@ -236,6 +288,10 @@ def main(cmd, media=None, *options):
         print("VM stopped." if DISK.exists() else "VM not created.")
     elif not running():
         sys.exit("VM is off. Run ./lab up first.")
+    elif cmd == "gui":
+        gui(media)
+    elif cmd == "graph":
+        mermaid()
     elif cmd == "status":
         print("VM running.", flush=True)
         ssh("docker ps --format 'table {{.Names}}\t{{.Status}}' || true")
@@ -260,6 +316,7 @@ def main(cmd, media=None, *options):
             profile = result.stdout.strip()
             if profile not in ("up", "switches", "frr"):
                 sys.exit("Could not determine current lab type.")
+        gui("stop")
         ssh("if test -f ~/ospf/netlab.lock; then cd ~/ospf && /opt/netlab/bin/netlab down --cleanup; fi")
         if cmd == "reset":
             main(profile)

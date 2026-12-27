@@ -40,3 +40,4 @@
 !/topology-switches.yml
 !/build-iol.yml
 !/automation/playbooks/switches.yml
+!/gui.sh

@@ -53,15 +53,18 @@ Ansible runs `netlab up` and waits for two FULL neighbors per router, then check
 
 The optional [switch topology](topology-switches.yml) keeps the three OSPF links and adds two Cisco IOL-L2 switches. The new LAN runs outside OSPF, so a successful ping across VLAN 10 tests the switched path.
 
-```text
-                     R2
-                    /  \
-                   /    \
-                 R1------R3       OSPF area 0
-             E0/3 |      | E0/3   192.168.10.1 and 192.168.10.3
-             E0/1 |      | E0/1   Access VLAN 10
-                 SW1====SW2       E0/2 and E0/3 are separate trunks
+```mermaid
+graph TD
+  r1 ---|"E0/1 to E0/1"| r2
+  r2 ---|"E0/2 to E0/1"| r3
+  r1 ---|"E0/2 to E0/2"| r3
+  r1 ---|"E0/3 to E0/1"| sw1
+  r3 ---|"E0/3 to E0/1"| sw2
+  sw1 ---|"E0/2 to E0/2"| sw2
+  sw1 ---|"E0/3 to E0/3"| sw2
 ```
+
+The three router links run OSPF area 0. R1 (192.168.10.1) and R3 (192.168.10.3) connect to access ports in VLAN 10. The two SW1 to SW2 links are separate trunks.
 
 Start with licensed media containing both IOL images. If another topology is running, save your changes first. On Cisco, run `./lab play backup.yml` before `./lab down`. Changing profiles recreates the devices.
 
@@ -83,6 +86,30 @@ show spanning-tree vlan 20
 ```
 
 SW1 has the lower bridge priority. Both trunks carry VLANs 10 and 20. VLAN 20 has no endpoints. For a failover exercise, identify the forwarding trunk on SW2, shut it down, then check that the alternate takes over. On R1, run `ping 192.168.10.3 source 192.168.10.1`. Restore the trunk with `no shutdown` before running `./lab check`. Leave Ethernet0/0 alone on all five devices.
+
+## View the topology
+
+Start any of the three topologies first, then open Containerlab's web interface from the desktop.
+
+```bash
+./lab gui
+./lab gui password
+./lab gui stop
+```
+
+`./lab gui` opens http://127.0.0.1:3001. On the first visit, keep the prefilled lab host URL and enter any name, the username `lab` and the password from the second command. Then open Labs, expand Running Labs and select `ospf`. Add `--no-browser` to start the interface without opening a page. The first run downloads two container images into Debian.
+
+Each fresh start creates a new password. If your saved host shows Signed out, expand it, select Reconnect and enter the new one. The web page listens only on 127.0.0.1, through an SSH tunnel. The API container can control Docker and see every process in Debian, which gives it root-level access to the VM. Treat the password like VM access. `./lab gui stop` removes both containers and closes the tunnel. `./lab down`, `./lab reset` and `./lab stop` do this too.
+
+To open the Cisco CLI, right-click a device under `ospf` in the Labs list and select Access, then SSH. Log in with Containerlab's default `admin` / `admin`. Attach Shell opens the Linux container around IOS, where IOS commands don't work. For FRRouting, use Attach Shell and run `vtysh`. From the desktop, `./lab r1` opens the CLI directly.
+
+Topology edits made in the GUI don't update the YAML files on your desktop.
+
+To print a Mermaid diagram of the deployed topology, with interface names on each link, run the following command. GitHub renders the output inside a `mermaid` code block.
+
+```bash
+./lab graph mermaid
+```
 
 ## Cisco IOS exercise
 
@@ -180,6 +207,8 @@ New automation files stay local until you add them to the allowlist in `.gitigno
 | `./lab status` | Show VM and Docker status. |
 | `./lab ssh` | Open a Debian shell in ~/ospf. Inspect clab.yml, hosts.yml and node_files here. |
 | `./lab play` | List Cisco playbooks. Append a filename and Ansible options to run one. |
+| `./lab gui` | Open Containerlab's web interface. Append `password` or `stop` to manage it. |
+| `./lab graph mermaid` | Print the deployed topology as a Mermaid diagram. |
 | `./lab check` | Detect the platform and verify it without changing the routers. |
 | `./lab reset` | Discard device changes and redeploy the current platform from desktop YAML. |
 | `./lab down` | Remove devices and keep Debian running. Use before switching platforms or replacing media. |
