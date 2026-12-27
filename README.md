@@ -196,6 +196,34 @@ The launcher sends non-hidden regular files in `automation/{playbooks,group_vars
 
 New automation files stay local until you add them to the allowlist in `.gitignore`. Never commit credentials, backups or generated inventories.
 
+## Test the network with pyATS
+
+[pyATS](https://developer.cisco.com/docs/pyats/) is Cisco's Python test framework. It logs in to the devices, turns `show` output into structured data and checks it. Use Ansible to change the network and pyATS to prove what changed.
+
+Start a Cisco topology first. `./lab pyats` passes its arguments to the standard `pyats` command inside Debian. The first use installs pyATS there and needs about 700 MB.
+
+```bash
+./lab pyats run job tests/baseline_job.py --testbed-file testbed.yml --no-mail
+./lab pyats parse "show ip ospf neighbor" --testbed-file testbed.yml --devices r1
+```
+
+The first command runs [tests/baseline.py](tests/baseline.py), which checks OSPF neighbors, loopback pings and, on the five-node lab, spanning tree and VLAN 10. The second prints one command's output as JSON.
+
+To see exactly what a change did, take a snapshot before and after it.
+
+```bash
+./lab pyats learn ospf --testbed-file testbed.yml --devices r1 --output before
+./lab play ospf.yml
+./lab pyats learn ospf --testbed-file testbed.yml --devices r1 --output after
+./lab pyats diff before after
+./lab ssh
+cat ~/pyats/diff_ospf_iosxe_r1_ops.txt
+```
+
+The diff file shows the Ethernet0/2 cost changing from 10 to 1000. Exit Debian, then run `./lab play ospf.yml -e operation=restore` to undo the change.
+
+Commands run in `~/pyats` inside Debian. Each run replaces `~/pyats/tests` with the Python files in your desktop `tests` directory, and rebuilds `testbed.yml` from the running lab. Edit tests on the desktop. Snapshots stay in `~/pyats` until you destroy the VM. They can contain device details, so keep them private. New test files stay out of Git until you add them to `.gitignore`.
+
 ## Daily controls
 
 | Desktop command | Effect |
@@ -207,6 +235,7 @@ New automation files stay local until you add them to the allowlist in `.gitigno
 | `./lab status` | Show VM and Docker status. |
 | `./lab ssh` | Open a Debian shell in ~/ospf. Inspect clab.yml, hosts.yml and node_files here. |
 | `./lab play` | List Cisco playbooks. Append a filename and Ansible options to run one. |
+| `./lab pyats` | Show pyATS examples. Append standard pyats arguments to run them. |
 | `./lab gui` | Open Containerlab's web interface. Append `password` or `stop` to manage it. |
 | `./lab graph mermaid` | Print the deployed topology as a Mermaid diagram. |
 | `./lab check` | Detect the platform and verify it without changing the routers. |

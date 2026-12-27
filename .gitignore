@@ -41,3 +41,9 @@
 !/build-iol.yml
 !/automation/playbooks/switches.yml
 !/gui.sh
+!/pyats.yml
+!/tests/
+/tests/*
+!/tests/make_testbed.py
+!/tests/baseline.py
+!/tests/baseline_job.py
