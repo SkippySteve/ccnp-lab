@@ -1,32 +1,55 @@
-# Cisco IOL in Containerlab
+# CCNP practice lab with Containerlab
 
-This lab runs three Cisco IOS on Linux (IOL) routers in a triangle, with OSPF area 0 on every link. Ansible provisions a Debian 13 QEMU/KVM guest on your desktop. Inside the guest, vrnetlab builds the router image, Containerlab starts the routers and netlab configures them over SSH. No running CML server, nested KVM, physical bridge, desktop Docker service or GPU is needed.
+Practice OSPF area 0 on three routers connected in a triangle. Start with FRRouting or use Cisco IOS on Linux (IOL) with your own licensed image. The exercise below takes one link down so you can watch OSPF reroute traffic.
 
-**Image rights** — Cisco licenses its bundled CML images for use within CML. Use the Cisco mode only if your license also permits use in Containerlab. Having the ZIP alone does not establish that permission. No Cisco software or keys are included. See [Cisco's licensing notice](https://developer.cisco.com/docs/modeling-labs/vm-images-for-cml-labs/). The FRRouting mode needs no Cisco software.
+Ansible provisions a Debian 13 QEMU/KVM guest. Inside the guest, Containerlab starts the routers and netlab configures them. You don't need Docker on the host, a physical bridge or nested virtualization.
 
-## Start on an Arch, CachyOS or Omarchy desktop
+## Quick start with FRRouting
 
-Use an x86-64 Linux machine with Python 3.11+, KVM and internet access. Allow 4 vCPUs, 6 GiB memory and a sparse 16 GiB guest disk. Run as your desktop user. If you already ran the earlier FRR project, save your router changes and run its `./lab stop` before starting this one. Unpack this version in a fresh folder to preserve the old project. Both use localhost port 22222.
+Use an x86-64 Linux host with Python 3.11+, KVM and internet access. Allow 4 vCPUs, 6 GiB of memory and a sparse 16 GiB guest disk. The VM uses localhost port 22222 for SSH. Run the launcher as your regular user.
+
+Install the prerequisites on Arch, CachyOS or Omarchy.
 
 ```bash
-sudo pacman -S --needed qemu-system-x86 qemu-img libisoburn libarchive ansible-core openssh curl python unzip
-unzip ~/Downloads/ccnp-lab.zip -d ~/ccnp-cisco
-cd ~/ccnp-cisco/ccnp-lab
-chmod +x lab
+sudo pacman -S --needed git qemu-system-x86 qemu-img libisoburn libarchive ansible-core openssh curl python unzip
+```
+
+On Debian 13, use the following packages.
+
+```bash
+sudo apt install git qemu-system-x86 qemu-utils xorriso libarchive-tools ansible-core openssh-client curl python3 unzip
+```
+
+Clone the repository and start the lab.
+
+```bash
+git clone https://github.com/SkippySteve/ccnp-lab.git
+cd ccnp-lab
 ./lab doctor
+./lab frr
+./lab r1
+```
+
+At the FRRouting prompt, run `show ip ospf neighbor` and `show ip route`. Type `exit` to return to the host.
+
+## Cisco IOL setup
+
+[Cisco's licensing notice](https://developer.cisco.com/docs/modeling-labs/vm-images-for-cml-labs/) restricts use of bundled CML images to CML unless you have separate rights. Use this profile only if your license permits running the image in Containerlab.
+
+If FRRouting is running, save any router changes you need and run `./lab down` before switching. From the project directory, start Cisco IOL with your own media.
+
+```bash
 ./lab up ~/Downloads/refplat-20260409-fcs-iso.zip
 ./lab r1
 ```
 
-On a Debian 13 desktop use `sudo apt install qemu-system-x86 qemu-utils xorriso libarchive-tools ansible-core openssh-client curl python3 unzip` for prerequisites.
-
-**Other input formats** — In place of the ZIP you can pass its extracted ISO or the exact L3 archive named `iol-xe-17-18-02.tar.gz`. The supplemental ISO, IOSv QCOW2, serial variants and IOL-L2 switch images are outside this profile. If only your CML entitlement applies, use `./lab frr` in place of the Cisco up command.
+You can also pass the extracted ISO or the L3 archive named `iol-xe-17-18-02.tar.gz`. This profile does not support the supplemental ISO, IOSv QCOW2, serial variants or IOL-L2 switch images.
 
 The first run can take a while. The launcher streams the ISO and stages just the L3 archive under .vm on the desktop. It checks the Docker manifest structure. It leaves the original media in place. Ansible copies the router archive into Debian, fetches the checksum-pinned vrnetlab recipe, builds `vrnetlab/cisco_iol:17.18.02` locally and verifies the image exists. Docker downloads public build dependencies from Amazon ECR, GitHub, Go module servers and Debian. It never pushes your local router image. The launcher does not authenticate the supplied Cisco media, so use only trusted originals.
 
 Ansible runs `netlab up` and waits for two FULL neighbors per router, then checks three loopback pings for 100% success. Look for “Baseline verified” in the recap. Open separate terminals and run `./lab r1`, `./lab r2` and `./lab r3` from the project directory. On subsequent starts, `./lab up` reuses the cached media. After staging you can also run `ansible-playbook -i inventory.yml site.yml` directly.
 
-## First exercise
+## Cisco IOS exercise
 
 | Router | Loopback0 | Ethernet0/1 | Ethernet0/2 |
 |---|---|---|---|
@@ -95,6 +118,14 @@ Edit topology.yml for Cisco or topology-frr.yml for FRR. The verifier and consol
 
 ## Validation and references
 
-The ZIP, ISO and tar.gz imports and the vrnetlab recipe were tested with synthetic input and a simulated Docker command. The second build check skipped rebuilding. Ansible syntax, netlab dry runs, generated Cisco interface and OSPF configurations, and both verification paths with simulated responses were tested. A live KVM boot, real Cisco image build and routing convergence still require your machine.
+Both FRRouting 10.7.1 and Cisco IOL 17.18.02 passed live tests in a Debian 13 KVM guest. Each router formed two FULL OSPF adjacencies, and all three loopback ping checks passed. On Cisco R1, the route to 10.0.0.3/32 used 10.1.0.10 on Ethernet0/2.
+
+The live Cisco build used the L3 tar.gz archive. ZIP and ISO imports were tested with synthetic media.
 
 [Containerlab Cisco IOL](https://containerlab.dev/manual/kinds/cisco_iol/) · [Pinned vrnetlab recipe](https://github.com/srl-labs/vrnetlab/tree/2b7ad93ada49f87543a46fead60c6a266eb46d57/cisco/iol) · [netlab](https://netlab.tools/labs/clab/)
+
+## License
+
+The project's original scripts, Ansible playbooks, topology files and documentation are available under the [MIT License](LICENSE).
+
+This repository contains no Cisco software, router images or license keys. The MIT License grants no rights to Cisco software or trademarks. You are responsible for obtaining permission to use any images you supply. Third-party tools retain their own licenses.
