@@ -35,6 +35,8 @@ USAGE = """Usage: ./lab COMMAND [local-media]
  r1|r2|r3 Open a router CLI (type exit to return)
  play NAME.yml [options]
           Run a Cisco playbook from automation/playbooks (play lists files)
+ pyats ARGS
+          Run Cisco pyATS against the live devices (no ARGS shows examples)
  gui [--no-browser|password|stop]  Open or manage Containerlab Web
  graph [mermaid]  Open the GUI or print a Mermaid diagram
  check    Check all OSPF neighbors and loopback connectivity
@@ -213,6 +215,48 @@ ansible-playbook -i hosts.yml "$book" "$@"
         run(*SSH, "lab@127.0.0.1", command, stdin=payload)
 
 
+PYATS_VERSION = "26.11"
+PYATS_HELP = """Arguments go straight to the standard pyats command. Examples:
+ ./lab pyats run job tests/baseline_job.py --testbed-file testbed.yml --no-mail
+ ./lab pyats parse "show ip ospf neighbor" --testbed-file testbed.yml --devices r1
+ ./lab pyats learn ospf --testbed-file testbed.yml --devices r1 --output before
+ ./lab pyats diff before after
+ ./lab pyats shell --testbed-file testbed.yml"""
+
+
+def pyats(args):
+    if not args:
+        print(PYATS_HELP)
+        return
+    host = "lab@127.0.0.1"
+    installed = sp.run([*SSH, host, "/opt/pyats/bin/python -c 'from importlib.metadata import version; "
+                        "print(version(\"pyats\"))'"], stdout=sp.PIPE, stderr=sp.DEVNULL, text=True)
+    if installed.stdout.strip() != PYATS_VERSION:
+        print("Installing pyATS in Debian. This downloads several hundred MB once.", flush=True)
+        play("pyats.yml", "-e", "pyats_version=" + PYATS_VERSION)
+
+    # Refresh the tests and testbed. Snapshots in ~/pyats stay until the VM is destroyed.
+    with tempfile.TemporaryFile() as payload:
+        with tarfile.open(fileobj=payload, mode="w") as archive:
+            for path in sorted((ROOT / "tests").glob("[!.]*.py")):
+                if path.is_file() and not path.is_symlink():
+                    archive.add(path, arcname=path.name)
+        payload.seek(0)
+        run(*SSH, host, """set -eu
+umask 077
+test -f ~/ospf/netlab.lock || { echo 'Deploy the lab first.' >&2; exit 1; }
+mkdir -p ~/pyats
+cd ~/pyats
+rm -rf tests
+mkdir tests
+tar -xf - -C tests
+/opt/pyats/bin/python tests/make_testbed.py > testbed.tmp
+mv testbed.tmp testbed.yml
+""", stdin=payload)
+    ssh("cd ~/pyats && PATH=/opt/pyats/bin:$PATH exec pyats " + shlex.join(args),
+        tty=sys.stdin.isatty() and sys.stdout.isatty())
+
+
 GUI_URL = "http://127.0.0.1:3001"
 GUI_SOCKET = ".vm/gui.sock"
 
@@ -263,7 +307,7 @@ def main(cmd, media=None, *options):
         cmd = "gui"
     if cmd == "graph" and media != "mermaid":
         sys.exit("Usage: ./lab graph [mermaid]")
-    if cmd != "play" and (options or (media and cmd not in ("up", "switches", "graph", "gui"))):
+    if cmd not in ("play", "pyats") and (options or (media and cmd not in ("up", "switches", "graph", "gui"))):
         sys.exit(USAGE)
     if cmd in ("help", "-h", "--help"):
         print(USAGE)
@@ -301,6 +345,8 @@ def main(cmd, media=None, *options):
         print("VM stopped." if DISK.exists() else "VM not created.")
     elif not running():
         sys.exit("VM is off. Run ./lab up first.")
+    elif cmd == "pyats":
+        pyats([media, *options] if media else [])
     elif cmd == "gui":
         gui(media)
     elif cmd == "graph":

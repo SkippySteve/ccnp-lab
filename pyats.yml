@@ -1,0 +1,16 @@
+---
+- name: Install Cisco pyATS inside Debian
+  hosts: sandbox
+  gather_facts: false
+  tasks:
+    # Separate from /opt/netlab so that neither tool can change the other's dependencies.
+    - name: Install pyATS and the Genie parsers into an isolated environment
+      become: true
+      ansible.builtin.pip:
+        name: "pyats[library]=={{ pyats_version }}"
+        virtualenv: /opt/pyats
+        virtualenv_command: /usr/bin/python3 -m venv
+      register: pyats_install
+      retries: 3
+      delay: 5
+      until: pyats_install is succeeded
