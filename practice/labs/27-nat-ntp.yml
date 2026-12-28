@@ -1,0 +1,40 @@
+title: NAT overload, a port forward and authenticated NTP
+module: Module 17. Network infrastructure services
+links: [13]
+scenario: >
+  R1 connects PC1's private LAN to a provider, R3, over link 13. R3 has no route to 192.168.1.0/24,
+  so nothing comes back. SRV, 192.168.3.10, is the
+  time source and signs its time with key 1, NtpKey1.
+start:
+  r1: |
+    ip route 0.0.0.0 0.0.0.0 10.1.13.3
+  srv: setsid python3 /usr/local/bin/services.py >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Translate PC1's LAN to R1's Ethernet0/3 address, so that PC1 reaches 10.0.0.3.
+    hint: "Mark the inside and outside interfaces, then use ip nat inside source list ... interface ... overload."
+    checks:
+      - {at: pc1, say: "10.0.0.3 answers", ping: 10.0.0.3}
+      - {at: r1, say: "The translation uses R1's address", show: show ip nat translations, has: '10\.1\.13\.1:\d+ +192\.168\.1\.10:\d+ +10\.0\.0\.3'}
+  - do: Forward TCP port 8080 on that same address to port 80 on PC1.
+    hint: "ip nat inside source static tcp, with the inside address and port first."
+    checks:
+      - {at: r1, say: "The static entry exists", show: show ip nat translations, has: 'tcp +10\.1\.13\.1:8080 +192\.168\.1\.10:80 '}
+  - do: Synchronize R1 with SRV. Accept only time signed with key 1.
+    hint: "Four parts: authenticate, authentication-key, trusted-key, and the server with key 1. Add iburst to speed it up."
+    checks:
+      - {at: r1, say: "SRV's time is authenticated and accepted", show: show ntp associations detail, has: '192\.168\.3\.10 configured.* authenticated .* sane, valid, stratum 3'}
+      - {at: r1, say: "Authentication is required", show: show running-config | include ^ntp, has: [^ntp authenticate, ^ntp trusted-key 1]}
+solution:
+  r1: |
+    interface Ethernet1/0
+     ip nat inside
+    interface Ethernet0/3
+     ip nat outside
+    ip access-list standard INSIDE
+     permit 192.168.1.0 0.0.0.255
+    ip nat inside source list INSIDE interface Ethernet0/3 overload
+    ip nat inside source static tcp 192.168.1.10 80 interface Ethernet0/3 8080
+    ntp authentication-key 1 md5 NtpKey1
+    ntp authenticate
+    ntp trusted-key 1
+    ntp server 192.168.3.10 key 1 iburst

@@ -1,0 +1,69 @@
+title: Summarize routes on the ABR and the ASBR
+module: Module 3. OSPF summarization and filtering
+links: [12, 23, 34]
+scenario: >
+  Link 12 is area 1, and links 23 and 34 are area 0. R1 has four networks, 172.16.0.0/24 to
+  172.16.3.0/24. R4 redistributes four external networks, 172.20.0.0/24 to 172.20.3.0/24. Every
+  router carries all eight routes. Reduce them to two.
+start:
+  r1: |
+    interface Loopback10
+     ip address 172.16.0.1 255.255.255.0
+     ip ospf network point-to-point
+    interface Loopback11
+     ip address 172.16.1.1 255.255.255.0
+     ip ospf network point-to-point
+    interface Loopback12
+     ip address 172.16.2.1 255.255.255.0
+     ip ospf network point-to-point
+    interface Loopback13
+     ip address 172.16.3.1 255.255.255.0
+     ip ospf network point-to-point
+    router ospf 1
+     network 10.1.12.0 0.0.0.255 area 1
+     network 172.16.0.0 0.0.3.255 area 1
+  r2: |
+    router ospf 1
+     network 10.1.12.0 0.0.0.255 area 1
+     network 10.1.23.0 0.0.0.255 area 0
+  r3: |
+    router ospf 1
+     network 10.1.23.0 0.0.0.255 area 0
+     network 10.1.34.0 0.0.0.255 area 0
+  r4: |
+    interface Loopback20
+     ip address 172.20.0.1 255.255.255.0
+    interface Loopback21
+     ip address 172.20.1.1 255.255.255.0
+    interface Loopback22
+     ip address 172.20.2.1 255.255.255.0
+    interface Loopback23
+     ip address 172.20.3.1 255.255.255.0
+    ip prefix-list OUTSIDE permit 172.20.0.0/22 le 24
+    route-map OUTSIDE permit 10
+     match ip address prefix-list OUTSIDE
+    router ospf 1
+     redistribute connected subnets route-map OUTSIDE
+     network 10.1.34.0 0.0.0.255 area 0
+tasks:
+  - do: Advertise R1's four networks into area 0 as one prefix that covers exactly those four.
+    hint: "Four /24 networks need two fewer mask bits. Configure area range on the router that joins both areas."
+    checks:
+      - {at: r3 r4, say: "172.16.1.1 is reached through a /22", show: show ip route 172.16.1.1, has: 'Routing entry for 172\.16\.0\.0/22'}
+      - {at: r3, say: "R1 still answers", ping: 172.16.3.1}
+  - do: Give that summary a fixed cost of 50, whatever the costs inside area 1 are.
+    hint: "The area range command takes a cost keyword. R3 then adds the cost of its own link."
+    checks:
+      - {at: r3, say: "The metric is 60 on R3 (50 plus its own link)", show: show ip route 172.16.1.1, has: [172\.16\.0\.0/22, metric 60]}
+  - do: Summarize R4's external networks into one matching prefix.
+    hint: "External routes are summarized where they enter OSPF, with summary-address."
+    checks:
+      - {at: r1 r3, say: "172.20.1.1 is reached through a /22", show: show ip route 172.20.1.1, has: 'Routing entry for 172\.20\.0\.0/22'}
+      - {at: r1, say: "R4 still answers", ping: 172.20.3.1}
+solution:
+  r2: |
+    router ospf 1
+     area 1 range 172.16.0.0 255.255.252.0 cost 50
+  r4: |
+    router ospf 1
+     summary-address 172.20.0.0 255.255.252.0

@@ -1,0 +1,62 @@
+title: Diagnose a broken network
+module: Module 21. Network troubleshooting
+links: [12, 23]
+timers: keep
+scenario: >
+  PC1 cannot reach SRV. The path should be PC1, SW1, R1, R2, R3, SW3, SRV, with OSPF area 0 on all
+  three routers. There are four faults. Work from PC1 outwards. Do not add static routes.
+start:
+  sw1: |
+    interface Ethernet1/2
+     switchport access vlan 12
+  r1: |
+    router ospf 1
+     network 10.1.12.0 0.0.0.255 area 0
+     network 192.168.1.0 0.0.0.255 area 0
+     passive-interface default
+  r2: |
+    router ospf 1
+     network 10.1.12.0 0.0.0.255 area 0
+     network 10.1.23.0 0.0.0.255 area 0
+  r3: |
+    interface Ethernet0/1
+     ip address 10.1.23.3 255.255.255.128
+    ip access-list extended FROM-SERVERS
+     permit tcp any any
+     permit udp any any
+    interface Ethernet1/0
+     ip access-group FROM-SERVERS in
+    router ospf 1
+     network 10.1.23.0 0.0.0.255 area 0
+     network 192.168.3.0 0.0.0.255 area 0
+tasks:
+  - do: PC1 must reach its gateway, 192.168.1.1.
+    hint: "R1's LAN is VLAN 11. On SW1, compare the two access ports."
+    checks:
+      - {at: pc1, say: "The gateway answers", ping: 192.168.1.1}
+  - do: R1 and R2 must become OSPF neighbors. R1 must stay passive on its LAN.
+    hint: "show ip ospf interface Ethernet0/1 on R1 says why no hellos are sent."
+    checks:
+      - {at: r1, say: "R2 is a FULL neighbor", show: show ip ospf neighbor, has: 'FULL.*10\.1\.12\.2'}
+      - {at: r1, say: "The LAN is passive", show: show ip ospf interface Ethernet1/0, has: Passive interface}
+  - do: R2 and R3 must become OSPF neighbors.
+    hint: "Hellos on a broadcast network carry the subnet mask, and it must match."
+    checks:
+      - {at: r2, say: "R3 is a FULL neighbor", show: show ip ospf neighbor, has: 'FULL.*10\.1\.23\.3'}
+  - do: PC1 must be able to ping SRV. Keep the access list applied on R3.
+    hint: "Routes are fine now, so follow the replies. What does FROM-SERVERS allow?"
+    checks:
+      - {at: pc1, say: "SRV answers", ping: 192.168.3.10}
+      - {at: r3, say: "The access list is still applied", show: show ip interface Ethernet1/0, has: Inbound +access list is FROM-SERVERS}
+solution:
+  sw1: |
+    interface Ethernet1/2
+     switchport access vlan 11
+  r1: |
+    router ospf 1
+     no passive-interface Ethernet0/1
+  r3: |
+    interface Ethernet0/1
+     ip address 10.1.23.3 255.255.255.0
+    ip access-list extended FROM-SERVERS
+     permit icmp any any

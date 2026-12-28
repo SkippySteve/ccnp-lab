@@ -1,0 +1,46 @@
+title: Group VLANs with MST
+module: Module 19. Advanced spanning tree
+scenario: >
+  Per-VLAN spanning tree runs one instance for every VLAN. Two instances are enough here: one for
+  VLANs 11 and 12, and one for VLANs 13 and 14.
+tasks:
+  - do: Put all three switches in MST region CCNP, revision 1. Map VLANs 11-12 to instance 1 and VLANs 13-14 to instance 2.
+    hint: "Name, revision and VLAN map must be identical on every switch, or they form separate regions."
+    checks:
+      - {at: sw1 sw2 sw3, say: "The region settings match", show: show spanning-tree mst configuration, has: ['Name +\[CCNP\]', 'Revision +1 ', '^1 +11-12', '^2 +13-14']}
+      - {at: sw1 sw2 sw3, say: "MST is running", show: show spanning-tree summary, has: Switch is in mst mode}
+      - {at: sw3, say: "No trunk is a region boundary", show: show spanning-tree mst 1, has: MST1, lacks: Bound}
+  - do: Make SW1 the root for instance 1 and SW2 the root for instance 2.
+    hint: "spanning-tree mst 1 priority 4096, or root primary."
+    checks:
+      - {at: sw1, say: "SW1 is the root for instance 1", show: show spanning-tree mst 1, has: 'Root +this switch for MST1'}
+      - {at: sw2, say: "SW2 is the root for instance 2", show: show spanning-tree mst 2, has: 'Root +this switch for MST2'}
+  - do: Confirm on SW3 that the two instances use different root ports.
+    hint: "Nothing new to configure. SW3 reaches SW1 on Et0/1-2 and SW2 on Et0/3 and Et1/0."
+    checks:
+      - {at: sw3, say: "Instance 1 goes towards SW1", show: show spanning-tree mst 1, has: '^Et0/[12] +Root FWD'}
+      - {at: sw3, say: "Instance 2 goes towards SW2", show: show spanning-tree mst 2, has: '^Et(0/3|1/0) +Root FWD'}
+solution:
+  sw1: |
+    spanning-tree mst configuration
+     name CCNP
+     revision 1
+     instance 1 vlan 11-12
+     instance 2 vlan 13-14
+    spanning-tree mode mst
+    spanning-tree mst 1 priority 4096
+  sw2: |
+    spanning-tree mst configuration
+     name CCNP
+     revision 1
+     instance 1 vlan 11-12
+     instance 2 vlan 13-14
+    spanning-tree mode mst
+    spanning-tree mst 2 priority 4096
+  sw3: |
+    spanning-tree mst configuration
+     name CCNP
+     revision 1
+     instance 1 vlan 11-12
+     instance 2 vlan 13-14
+    spanning-tree mode mst

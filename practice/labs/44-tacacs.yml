@@ -1,0 +1,49 @@
+title: Log in with TACACS+, and test the fallback
+module: Module 30. Device access control
+links: [13]
+scenario: >
+  SRV (192.168.3.10) runs a TACACS+ server with the shared key TacKey1 and the user tacuser, password
+  TacPass1. A second server at 192.168.3.99 is planned but does not exist. The lab server only
+  checks passwords, so privilege levels come from the local database.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r3: *ospf
+  srv: setsid python3 /usr/local/bin/services.py >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Enable AAA on R1. Define TACACS+ servers TAC1 (192.168.3.10) and TAC2 (192.168.3.99) with the key and a 2-second timeout.
+    hint: "tacacs server TAC1, then address ipv4, key and timeout."
+    checks:
+      - {at: r1, say: "Both servers are defined", show: show running-config | section ^tacacs server, has: [tacacs server TAC1, address ipv4 192.168.3.10, tacacs server TAC2, address ipv4 192.168.3.99, timeout 2]}
+      - {at: r1, say: "TAC1 accepts tacuser", show: test aaa group tacacs+ tacuser TacPass1 legacy, has: successfully authenticated}
+  - do: Create server groups MAIN with TAC1 and SPARE with TAC2.
+    hint: "aaa group server tacacs+ MAIN, then server name TAC1."
+    checks:
+      - {at: r1, say: "Each group has its server", show: show running-config | section ^aaa group, has: ['tacacs\+ MAIN\s+server name TAC1', 'tacacs\+ SPARE\s+server name TAC2']}
+  - do: Make list VTY try MAIN and then local users, and use it on the VTY lines. Make list CONSOLE try SPARE and then local, and use it on the console.
+    hint: "The next method is tried only when a server does not answer. A rejected password is final. SRV also knows admin."
+    checks:
+      - {at: pc1, say: "tacuser can log in from PC1", run: "sshpass -p TacPass1 ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 tacuser@192.168.1.1 show privilege 2>&1", has: privilege level is}
+      - {at: r1, say: "The lists are defined and applied", show: show running-config | include login, has: [aaa authentication login VTY group MAIN local, aaa authentication login CONSOLE group SPARE local, login authentication VTY, login authentication CONSOLE]}
+solution:
+  r1: |
+    aaa new-model
+    tacacs server TAC1
+     address ipv4 192.168.3.10
+     key TacKey1
+     timeout 2
+    tacacs server TAC2
+     address ipv4 192.168.3.99
+     key TacKey1
+     timeout 2
+    aaa group server tacacs+ MAIN
+     server name TAC1
+    aaa group server tacacs+ SPARE
+     server name TAC2
+    aaa authentication login VTY group MAIN local
+    aaa authentication login CONSOLE group SPARE local
+    line vty 0 4
+     login authentication VTY
+    line con 0
+     login authentication CONSOLE

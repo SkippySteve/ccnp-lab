@@ -1,0 +1,55 @@
+title: EIGRP neighbors, passive interfaces and a summary
+module: Module 7. EIGRP basics
+links: [12, 23, 13]
+scenario: >
+  R1, R2 and R3 form a triangle. PC1, PC2 and SRV sit behind them. R1 also owns 172.16.0.0/24 to
+  172.16.3.0/24. Classic or named mode EIGRP is fine, as long as the autonomous system is 100.
+start:
+  r1: |
+    interface Loopback10
+     ip address 172.16.0.1 255.255.255.0
+    interface Loopback11
+     ip address 172.16.1.1 255.255.255.0
+    interface Loopback12
+     ip address 172.16.2.1 255.255.255.0
+    interface Loopback13
+     ip address 172.16.3.1 255.255.255.0
+tasks:
+  - do: Form EIGRP neighbors in AS 100 across all three links.
+    hint: "Use network statements with wildcard masks. show ip eigrp neighbors lists the result."
+    checks:
+      - {at: r1, say: "R2 and R3 are neighbors", show: show ip eigrp neighbors, has: ['AS\(100\)', 10\.1\.12\.2, 10\.1\.13\.3]}
+      - {at: r2, say: "R1 and R3 are neighbors", show: show ip eigrp neighbors, has: [10\.1\.12\.1, 10\.1\.23\.3]}
+  - do: Advertise Loopback0 and the LAN of each router. Send no hellos into the LANs.
+    hint: "passive-interface stops hellos. The network stays advertised."
+    checks:
+      - {at: r1, say: "R3's loopback and LAN are EIGRP routes", show: show ip route eigrp, has: ['^D +10\.0\.0\.3', '^D +192\.168\.3\.0']}
+      - {at: r1 r2 r3, say: "Ethernet1/0 is passive", show: show ip protocols, has: 'Passive Interface\(s\):[\s\S]*Ethernet1/0'}
+      - {at: pc1, say: "SRV answers", ping: 192.168.3.10}
+  - do: Advertise R1's four 172.16 networks to both neighbors as one /22.
+    hint: "Classic mode uses ip summary-address eigrp 100 on the interface. The four networks must be in EIGRP first."
+    checks:
+      - {at: r2 r3, say: "172.16.2.1 is reached through a /22", show: show ip route 172.16.2.1, has: 'Routing entry for 172\.16\.0\.0/22'}
+      - {at: r2, say: "R2 has a direct path from R1", show: show ip route 172.16.2.1, has: 10\.1\.12\.1}
+      - {at: r3, say: "R3 has a direct path from R1", show: show ip route 172.16.2.1, has: 10\.1\.13\.1}
+solution:
+  r1: |
+    router eigrp 100
+     network 10.0.0.0
+     network 172.16.0.0
+     network 192.168.1.0
+     passive-interface Ethernet1/0
+    interface Ethernet0/1
+     ip summary-address eigrp 100 172.16.0.0 255.255.252.0
+    interface Ethernet0/3
+     ip summary-address eigrp 100 172.16.0.0 255.255.252.0
+  r2: |
+    router eigrp 100
+     network 10.0.0.0
+     network 192.168.2.0
+     passive-interface Ethernet1/0
+  r3: |
+    router eigrp 100
+     network 10.0.0.0
+     network 192.168.3.0
+     passive-interface Ethernet1/0

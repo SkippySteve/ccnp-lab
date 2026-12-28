@@ -1,0 +1,50 @@
+title: OSPF per interface and point-to-point links
+module: Module 4. OSPF path selection and tuning
+links: [12, 23]
+scenario: >
+  Each Ethernet link joins only two routers, so electing a designated router wastes time and adds a
+  network LSA. R1 also has 172.16.1.0/24 on Loopback1. Build single-area OSPF the modern way.
+start:
+  r1: |
+    interface Loopback1
+     ip address 172.16.1.1 255.255.255.0
+tasks:
+  - do: >
+      Run OSPF process 10 in area 0 on links 12 and 23 and on Loopback0 of R1, R2 and R3. Use no
+      network statements.
+    hint: "Configure ip ospf 10 area 0 on each interface."
+    checks:
+      - {at: r2, say: "R2 has two FULL neighbors", show: show ip ospf neighbor, has: 'FULL[\s\S]*FULL'}
+      - {at: r1 r2 r3, say: "Process 10 has no network statements", show: show running-config | section ^router ospf, has: router ospf 10, lacks: '^ network '}
+      - {at: r1, say: "R3's loopback answers", ping: 10.0.0.3, source: 10.0.0.1}
+  - do: Remove the designated router election from both links.
+    hint: "Set the OSPF network type on both ends of each link."
+    checks:
+      - {at: r1 r3, say: "The neighbor shows no DR role", show: show ip ospf neighbor, has: FULL/ +-}
+      - {at: r2, say: "Both neighbors show no DR role", show: show ip ospf neighbor, has: 'FULL/ +-[\s\S]*FULL/ +-'}
+  - do: Advertise Loopback1 on R1 with its real /24 mask instead of a /32 host route.
+    hint: "OSPF treats loopbacks as host routes unless you change their network type."
+    checks:
+      - {at: r3, say: "172.16.1.0/24 is in the table", show: show ip route 172.16.1.1, has: 'Routing entry for 172\.16\.1\.0/24'}
+solution:
+  r1: |
+    interface Loopback0
+     ip ospf 10 area 0
+    interface Loopback1
+     ip ospf 10 area 0
+     ip ospf network point-to-point
+    interface Ethernet0/1
+     ip ospf 10 area 0
+     ip ospf network point-to-point
+  r2: |
+    interface Loopback0
+     ip ospf 10 area 0
+    interface range Ethernet0/1 - 2
+     ip ospf 10 area 0
+     ip ospf network point-to-point
+  r3: |
+    interface Loopback0
+     ip ospf 10 area 0
+    interface Ethernet0/1
+     ip ospf 10 area 0
+     ip ospf network point-to-point

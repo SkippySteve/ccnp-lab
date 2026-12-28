@@ -1,0 +1,36 @@
+title: eBGP with the IPv4 address family
+module: Module 9. BGP basics
+links: [12]
+scenario: >
+  R1 is AS 65001 with PC1 behind it. R2 is AS 65002 with PC2 behind it. Connect the two companies
+  over link 12.
+tasks:
+  - do: Establish an eBGP session between R1 and R2 using the link addresses.
+    hint: "In show ip bgp summary, a number in the last column means the session is up. That can take a minute or two."
+    checks:
+      - {at: r1, say: "The session to AS 65002 is established", show: show ip bgp summary, has: '^10\.1\.12\.2 +4 +65002 .* \d+ *$'}
+      - {at: r2, say: "The session to AS 65001 is established", show: show ip bgp summary, has: '^10\.1\.12\.1 +4 +65001 .* \d+ *$'}
+  - do: Turn off the default IPv4 activation on both routers and activate the neighbor inside the IPv4 address family.
+    hint: "no bgp default ipv4-unicast, then address-family ipv4 and neighbor activate."
+    checks:
+      - {at: r1 r2, say: "The address family is used explicitly", show: show running-config | section ^router bgp, has: [no bgp default ipv4-unicast, address-family ipv4, neighbor 10\.1\.12\.\d activate]}
+  - do: Advertise both user LANs, so that PC1 reaches PC2.
+    hint: "A BGP network statement needs an exact match in the routing table, including the mask."
+    checks:
+      - {at: r1, say: "192.168.2.0/24 is learned through BGP", show: show ip route bgp, has: '^B +192\.168\.2\.0/24'}
+      - {at: pc1, say: "PC2 answers", ping: 192.168.2.10}
+solution:
+  r1: |
+    router bgp 65001
+     no bgp default ipv4-unicast
+     neighbor 10.1.12.2 remote-as 65002
+     address-family ipv4
+      neighbor 10.1.12.2 activate
+      network 192.168.1.0 mask 255.255.255.0
+  r2: |
+    router bgp 65002
+     no bgp default ipv4-unicast
+     neighbor 10.1.12.1 remote-as 65001
+     address-family ipv4
+      neighbor 10.1.12.1 activate
+      network 192.168.2.0 mask 255.255.255.0

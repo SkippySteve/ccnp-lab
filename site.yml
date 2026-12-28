@@ -7,12 +7,12 @@
     - name: Check the requested router type and local image
       ansible.builtin.assert:
         that:
-          - (lab_platform | default('iol')) in ['iol', 'frr', 'switches']
+          - (lab_platform | default('iol')) in ['iol', 'frr', 'switches', 'practice']
           - >-
             (lab_platform | default('iol')) == 'frr' or
             (playbook_dir ~ '/.vm/iol-xe-17-18-02.tar.gz') is file
           - >-
-            (lab_platform | default('iol')) != 'switches' or
+            (lab_platform | default('iol')) not in ['switches', 'practice'] or
             (playbook_dir ~ '/.vm/ioll2-xe-17-18-02.tar.gz') is file
         fail_msg: "Stage the required Cisco archives with ./lab up and ./lab switches, or use ./lab frr."
 
@@ -162,7 +162,10 @@
                 ('frr' if platform_name == 'frr' else 'cisco_iol')
               - >-
                 ('sw1' in (active_lab.content | b64decode | from_yaml).topology.nodes) ==
-                (platform_name == 'switches')
+                (platform_name in ['switches', 'practice'])
+              - >-
+                ('pc1' in (active_lab.content | b64decode | from_yaml).topology.nodes) ==
+                (platform_name == 'practice')
             fail_msg: "A different lab is running. Save any router changes and run ./lab down before switching."
 
     - name: Sync and deploy only when the lab is down
@@ -171,6 +174,23 @@
         - name: Prepare Cisco IOL and its configuration driver
           ansible.builtin.import_tasks: cisco.yml
           when: platform_name != 'frr'
+
+        - name: Prepare the PC and server image
+          when: platform_name == 'practice'
+          block:
+            - name: Copy the image files
+              ansible.builtin.copy:
+                src: practice/host/
+                dest: /home/lab/.practice-host/
+                mode: '0644'
+
+            - name: Build the image
+              ansible.builtin.command: docker build -t ccnp-host:1 /home/lab/.practice-host
+              register: host_image
+              changed_when: "'Using cache' not in host_image.stdout"
+              retries: 3
+              delay: 5
+              until: host_image is succeeded
 
         - name: Copy the local topology
           ansible.builtin.copy:
@@ -191,4 +211,6 @@
         msg: "Found netlab.lock. Preserving the current routers. Use ./lab reset to redeploy."
       when: lock.stat.exists
 
+# The practice topology has no OSPF until a lab configures it.
 - import_playbook: verify.yml
+  when: (lab_platform | default('iol')) != 'practice'

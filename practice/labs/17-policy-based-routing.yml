@@ -1,0 +1,40 @@
+title: Send chosen traffic over another path
+module: Module 11. Network traffic control
+links: [12, 23, 13]
+scenario: >
+  OSPF routes everything between PC1 and SRV over the direct link 13. The path through R2 is idle.
+  Management wants ICMP from PC1's LAN to use the path through R2, with all other traffic unchanged.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r2: *ospf
+  r3: *ospf
+tasks:
+  - do: On R1, policy route ICMP from 192.168.1.0/24 to next hop 10.1.12.2.
+    hint: "An extended ACL selects ICMP, a route map sets the next hop, and ip policy route-map applies it where PC1's traffic enters."
+    checks:
+      - {at: r1, say: "A policy is applied to Ethernet1/0", show: show ip policy, has: '^Et(hernet)?1/0 '}
+      - {at: pc1, say: "ICMP to SRV crosses R2", run: traceroute -n -I -q1 -w1 192.168.3.10, has: [10\.1\.12\.2, ' 192\.168\.3\.10 ']}
+      - {at: pc1, say: "UDP to SRV still skips R2", run: traceroute -n -q1 -w1 192.168.3.10, has: ' 192\.168\.3\.10 ', lacks: 10\.1\.12\.2}
+  - do: >
+      Use the next hop only while it answers. Probe 10.1.12.2 with IP SLA 1 every 5 seconds, follow it
+      with track object 1, and tie the next hop to the track.
+    hint: "set ip next-hop verify-availability 10.1.12.2 10 track 1 replaces the plain set command."
+    checks:
+      - {at: r1, say: "The next hop depends on track 1, which is up", show: show route-map, has: 'verify-availability 10\.1\.12\.2 \d+ track 1 +\[up\]'}
+      - {at: r1, say: "The probe succeeds", show: show ip sla statistics 1, has: 'Number of successes: [1-9]'}
+solution:
+  r1: |
+    ip access-list extended PC-ICMP
+     permit icmp 192.168.1.0 0.0.0.255 any
+    ip sla 1
+     icmp-echo 10.1.12.2 source-interface Ethernet0/1
+     frequency 5
+    ip sla schedule 1 life forever start-time now
+    track 1 ip sla 1 reachability
+    route-map VIA-R2 permit 10
+     match ip address PC-ICMP
+     set ip next-hop verify-availability 10.1.12.2 10 track 1
+    interface Ethernet1/0
+     ip policy route-map VIA-R2

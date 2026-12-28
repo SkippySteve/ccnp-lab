@@ -1,0 +1,64 @@
+# Starting point for every lab: addresses only. Mesh links stay shut unless a lab lists them.
+links:  # name: [router, interface, router, interface], 10.1.<name>.0/24, last octet = router number
+  12: [r1, Ethernet0/1, r2, Ethernet0/1]
+  23: [r2, Ethernet0/2, r3, Ethernet0/1]
+  34: [r3, Ethernet0/2, r4, Ethernet0/1]
+  14: [r1, Ethernet0/2, r4, Ethernet0/2]
+  13: [r1, Ethernet0/3, r3, Ethernet0/3]
+  24: [r2, Ethernet0/3, r4, Ethernet0/3]
+routers: |
+  no lldp run
+  enable secret admin
+  interface Ethernet1/0
+   description LAN {n}
+   ip address 192.168.{n}.1 255.255.255.0
+   no shutdown
+switches: |
+  no lldp run
+  enable secret admin
+  no interface Loopback0
+  vtp mode transparent
+  spanning-tree mode pvst
+  spanning-tree pathcost method short
+  vlan 11
+   name LAN1
+  vlan 12
+   name LAN2
+  vlan 13
+   name LAN3
+  vlan 14
+   name LAN4
+  default interface range Ethernet0/1 - 3
+  default interface range Ethernet1/0 - 3
+  interface range Ethernet0/1 - 3 , Ethernet1/0
+   switchport trunk encapsulation dot1q
+   switchport mode trunk
+   no shutdown
+devices:
+  sw1: |
+    interface range Ethernet1/1 - 2
+     switchport mode access
+     switchport access vlan 11
+     no shutdown
+  sw2: |
+    interface range Ethernet1/1 - 2
+     switchport mode access
+     switchport access vlan 12
+     no shutdown
+  sw3: |
+    interface Ethernet1/1
+     switchport mode access
+     switchport access vlan 13
+     no shutdown
+    interface Ethernet1/3
+     switchport mode access
+     switchport access vlan 13
+     no shutdown
+    interface Ethernet1/2
+     switchport mode access
+     switchport access vlan 14
+     no shutdown
+hosts:
+  pc1: {ip: 192.168.1.10/24, gateway: 192.168.1.1}
+  pc2: {ip: 192.168.2.10/24, gateway: 192.168.2.1}
+  srv: {ip: 192.168.3.10/24, gateway: 192.168.3.1}

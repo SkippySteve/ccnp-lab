@@ -29,4 +29,4 @@
     - {file: ioll2-xe-17-18-02.tar.gz, tag: 'L2-17.18.02', marker: built-l2}
   loop_control:
     loop_var: appliance
-  when: appliance.marker == 'built' or platform_name == 'switches'
+  when: appliance.marker == 'built' or platform_name in ['switches', 'practice']

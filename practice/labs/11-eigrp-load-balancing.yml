@@ -1,0 +1,49 @@
+title: Unequal-cost load balancing and the feasibility condition
+module: Module 8. EIGRP path selection
+links: [12, 23, 13, 14, 34]
+scenario: >
+  EIGRP AS 100 runs everywhere. R1 can reach 10.0.0.3 directly over link 13, through R2 or through
+  R4, but uses only the direct path. Run show ip eigrp topology all-links on R1 before you start.
+start:
+  r1: |
+    interface Ethernet0/3
+     delay 150
+    router eigrp 100
+     network 10.0.0.0
+  r2: &eigrp |
+    router eigrp 100
+     network 10.0.0.0
+  r3: *eigrp
+  r4: |
+    interface Ethernet0/1
+     delay 300
+    router eigrp 100
+     network 10.0.0.0
+tasks:
+  - do: Make R1 use both the direct path and the path through R2 for 10.0.0.3. Change no interface metric.
+    hint: "R2 is already a feasible successor. variance 2 accepts paths up to twice the best metric."
+    checks:
+      - {at: r1, say: "Link 13 and R2 are both in use", show: show ip route 10.0.0.3, has: [via Ethernet0/3, via Ethernet0/1]}
+      - {at: r1, say: "Link 13 keeps its delay of 1500 microseconds", show: show interfaces Ethernet0/3, has: DLY 1500 usec}
+  - do: R4's path fails the feasibility condition. Fix the cause on R4 so that R1 uses all three paths.
+    hint: "R4's reported distance must be lower than R1's feasible distance. Look at the delay on R4's Ethernet0/1."
+    checks:
+      - {at: r1, say: "The path through R4 is in use", show: show ip route 10.0.0.3, has: [via Ethernet0/1, via Ethernet0/2, via Ethernet0/3]}
+  - do: Detect failures faster on link 13. Send hellos every 2 seconds with a hold time of 6, on both ends.
+    hint: "ip hello-interval eigrp and ip hold-time eigrp, on the interface."
+    checks:
+      - {at: r1 r3, say: "Hello 2 and hold 6 on Ethernet0/3", show: show ip eigrp interfaces detail Ethernet0/3, has: 'Hello-interval is 2, Hold-time is 6'}
+solution:
+  r1: |
+    router eigrp 100
+     variance 2
+    interface Ethernet0/3
+     ip hello-interval eigrp 100 2
+     ip hold-time eigrp 100 6
+  r3: |
+    interface Ethernet0/3
+     ip hello-interval eigrp 100 2
+     ip hold-time eigrp 100 6
+  r4: |
+    interface Ethernet0/1
+     no delay

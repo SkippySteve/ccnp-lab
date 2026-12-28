@@ -1,0 +1,31 @@
+title: Choose the root bridge for each VLAN
+module: Module 19. Advanced spanning tree
+scenario: >
+  SW1, SW2 and SW3 form a triangle with two trunks on each side. SW1 connects to SW2 on Et0/1-2 and
+  to SW3 on Et0/3 and Et1/0. All priorities are default, so the oldest switch wins every election.
+tasks:
+  - do: Make SW1 the root for VLAN 11 with priority 4096, and SW2 its backup with priority 8192.
+    hint: "The displayed priority is the configured value plus the VLAN number."
+    checks:
+      - {at: sw1, say: "SW1 is the root for VLAN 11", show: show spanning-tree vlan 11, has: [This bridge is the root, 'Bridge ID +Priority +4107 ']}
+      - {at: sw2, say: "SW2's priority is 8192", show: show spanning-tree vlan 11, has: 'Bridge ID +Priority +8203 '}
+  - do: Swap the roles for VLAN 12. SW2 is the root (4096) and SW1 the backup (8192).
+    hint: "Different roots per VLAN spread the traffic over more links."
+    checks:
+      - {at: sw2, say: "SW2 is the root for VLAN 12", show: show spanning-tree vlan 12, has: [This bridge is the root, 'Bridge ID +Priority +4108 ']}
+      - {at: sw1, say: "SW1's priority is 8192", show: show spanning-tree vlan 12, has: 'Bridge ID +Priority +8204 '}
+  - do: For VLAN 11, SW3 picks Et0/1 as its root port. Make it use Et0/2 instead, without shutting anything.
+    hint: "Both links go to SW1. Lower the cost on SW3's Et0/2, or change the port priority on SW1."
+    checks:
+      - {at: sw3, say: "Et0/2 is the root port", show: show spanning-tree vlan 11, has: '^Et0/2 +Root FWD'}
+      - {at: sw3, say: "Et0/1 is up as the alternate", show: show spanning-tree vlan 11, has: '^Et0/1 +Altn BLK'}
+solution:
+  sw1: |
+    spanning-tree vlan 11 priority 4096
+    spanning-tree vlan 12 priority 8192
+  sw2: |
+    spanning-tree vlan 11 priority 8192
+    spanning-tree vlan 12 priority 4096
+  sw3: |
+    interface Ethernet0/2
+     spanning-tree vlan 11 cost 50

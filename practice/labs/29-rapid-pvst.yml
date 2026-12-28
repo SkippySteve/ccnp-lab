@@ -1,0 +1,35 @@
+title: Move from PVST+ to Rapid PVST+
+module: Module 19. Advanced spanning tree
+scenario: >
+  The three switches still run classic PVST+. Ports need 30 seconds to start forwarding. Move to
+  rapid spanning tree, and tell the switches which ports lead to computers.
+tasks:
+  - do: Run Rapid PVST+ on all three switches.
+    hint: "One global command. show spanning-tree then reports protocol rstp."
+    checks:
+      - {at: sw1 sw2 sw3, say: "VLAN 11 runs RSTP", show: show spanning-tree vlan 11, has: protocol rstp}
+      - {at: sw1 sw2 sw3, say: "No neighbor still speaks classic STP", show: show spanning-tree vlan 11, lacks: Peer\(STP\)}
+  - do: Make SW1 the root for VLANs 11 to 14 in one command.
+    hint: "spanning-tree vlan 11-14 root primary, or set a priority."
+    checks:
+      - {at: sw1, say: "SW1 is the root for all four VLANs", show: "show spanning-tree root | include VLAN001[1-4]", lacks: 'VLAN001[1-4].*Et'}
+      - {at: sw3, say: "SW3 sees a lowered root priority", show: show spanning-tree vlan 14, has: 'Root ID +Priority +(?!32782)\d+'}
+  - do: Make the ports to PC1 (SW1 Et1/2), PC2 (SW2 Et1/2) and SRV (SW3 Et1/3) edge ports.
+    hint: "spanning-tree portfast (newer switches say portfast edge). Only edge ports skip the proposal and agreement exchange."
+    checks:
+      - {at: sw1 sw2, say: "Et1/2 is an edge port", show: show spanning-tree interface Ethernet1/2, has: 'P2p Edge|Shr Edge'}
+      - {at: sw3, say: "Et1/3 is an edge port", show: show spanning-tree interface Ethernet1/3, has: 'P2p Edge|Shr Edge'}
+solution:
+  sw1: |
+    spanning-tree mode rapid-pvst
+    spanning-tree vlan 11-14 priority 4096
+    interface Ethernet1/2
+     spanning-tree portfast
+  sw2: |
+    spanning-tree mode rapid-pvst
+    interface Ethernet1/2
+     spanning-tree portfast
+  sw3: |
+    spanning-tree mode rapid-pvst
+    interface Ethernet1/3
+     spanning-tree portfast

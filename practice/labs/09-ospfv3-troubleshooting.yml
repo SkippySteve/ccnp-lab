@@ -1,0 +1,68 @@
+title: Troubleshoot OSPFv3
+module: Module 6. OSPFv3 optimization
+links: [12, 23]
+timers: keep
+scenario: >
+  The design says: link 12 is in area 1, link 23 is in area 0, and all three IPv6 loopbacks
+  (2001:db8::1 to ::3) are reachable. A colleague built it and nothing works. There are three
+  mistakes. Fix each one without changing the design.
+start:
+  r1: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 1.1.1.1
+    interface Loopback0
+     ipv6 address 2001:DB8::1/128
+     ipv6 ospf 1 area 1
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:12::1/64
+     ipv6 ospf 1 area 0
+  r2: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 2.2.2.2
+    interface Loopback0
+     ipv6 address 2001:DB8::2/128
+     ipv6 ospf 1 area 0
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:12::2/64
+     ipv6 ospf 1 area 1
+    interface Ethernet0/2
+     ipv6 address 2001:DB8:23::2/64
+     ipv6 ospf 1 area 0
+     ipv6 ospf hello-interval 5
+  r3: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 3.3.3.3
+     passive-interface Loopback0
+    interface Loopback0
+     ipv6 address 2001:DB8::3/128
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:23::3/64
+     ipv6 ospf 1 area 0
+tasks:
+  - do: Bring up the adjacency between R1 and R2 in area 1.
+    hint: "Compare show ospfv3 interface Ethernet0/1 on both routers. Which value differs?"
+    checks:
+      - {at: r1, say: "R2 is a FULL neighbor", show: show ospfv3 neighbor, has: '2\.2\.2\.2 .*FULL'}
+      - {at: r1, say: "Link 12 is in area 1", show: show ospfv3 interface Ethernet0/1, has: Area 1,}
+  - do: Bring up the adjacency between R2 and R3 using the default timers.
+    hint: "Hello and dead intervals must match. The Ethernet defaults are 10 and 40 seconds."
+    checks:
+      - {at: r3, say: "R2 is a FULL neighbor", show: show ospfv3 neighbor, has: '2\.2\.2\.2 .*FULL'}
+      - {at: r2, say: "The hello interval on link 23 is 10 seconds", show: show ospfv3 interface Ethernet0/2, has: Hello 10}
+  - do: Make R3's loopback reachable from R1's loopback.
+    hint: "Check which R3 interfaces take part in OSPFv3 at all."
+    checks:
+      - {at: r1, say: "R3's loopback answers", ping: "2001:DB8::3", source: "2001:DB8::1"}
+solution:
+  r1: |
+    interface Ethernet0/1
+     ipv6 ospf 1 area 1
+  r2: |
+    interface Ethernet0/2
+     no ipv6 ospf hello-interval
+  r3: |
+    interface Loopback0
+     ipv6 ospf 1 area 0

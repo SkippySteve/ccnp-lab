@@ -1,0 +1,40 @@
+title: Steer OSPF with cost, and use passive interfaces
+module: Module 4. OSPF path selection and tuning
+links: [12, 23, 13]
+scenario: >
+  R1, R2 and R3 form a triangle in area 0, and OSPF runs on every interface. The direct link 13 is
+  expensive to use. Traffic from R1 to R3 should go through R2, with link 13 as the backup.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r2: *ospf
+  r3: *ospf
+tasks:
+  - do: Set the OSPF reference bandwidth to 10 Gbps on all three routers.
+    hint: "auto-cost reference-bandwidth takes megabits per second. All routers must match."
+    checks:
+      - {at: r1 r2 r3, say: "The reference bandwidth is 10000", show: show ip ospf, has: Reference bandwidth unit is 10000 mbps}
+  - do: Make R1 reach 10.0.0.3 through R2 by changing the cost of link 13 on R1. Keep the adjacency.
+    hint: "With a 10 Gbps reference, a 10 Mbps Ethernet link costs 1000. Two hops cost 2000 plus the loopback."
+    checks:
+      - {at: r1, say: "The route uses Ethernet0/1", show: show ip route 10.0.0.3, has: via Ethernet0/1, lacks: via Ethernet0/3}
+      - {at: r1, say: "R3 is still a FULL neighbor on link 13", parse: show ip ospf neighbor, path: [interfaces, Ethernet0/3, neighbors, "*", state], is: FULL.*}
+  - do: Stop sending OSPF hellos to the LANs behind R1, R2 and R3. Keep advertising those LANs.
+    hint: "passive-interface under router ospf."
+    checks:
+      - {at: r1 r2 r3, say: "Ethernet1/0 is passive", show: show ip ospf interface Ethernet1/0, has: No Hellos \(Passive interface\)}
+      - {at: r1, say: "R3's LAN is still learned", show: show ip route ospf, has: 192\.168\.3\.0}
+      - {at: pc1, say: "SRV answers", ping: 192.168.3.10}
+solution:
+  r1: |
+    router ospf 1
+     auto-cost reference-bandwidth 10000
+     passive-interface Ethernet1/0
+    interface Ethernet0/3
+     ip ospf cost 5000
+  r2: &rest |
+    router ospf 1
+     auto-cost reference-bandwidth 10000
+     passive-interface Ethernet1/0
+  r3: *rest

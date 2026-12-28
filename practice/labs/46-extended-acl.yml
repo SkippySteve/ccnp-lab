@@ -1,0 +1,40 @@
+title: Filter by service with an extended ACL
+module: Module 31. ACL fundamentals
+links: [12, 23]
+scenario: >
+  OSPF connects PC1, PC2 and SRV through R1, R2 and R3. SRV runs web servers on
+  TCP ports 80 and 8080.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r2: *ospf
+  r3: *ospf
+  srv: |
+    cd /tmp; setsid python3 -m http.server 80 >/dev/null 2>&1 </dev/null &
+    cd /tmp; setsid python3 -m http.server 8080 >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Use extended ACL 110 on R1, inbound on Ethernet1/0. PC1's LAN may open TCP port 80 on SRV, but nothing else on SRV.
+    hint: "Place an extended ACL close to the source. The order is: permit the exception, deny the rest of SRV, permit everything else."
+    checks:
+      - {at: r1, say: "ACL 110 is applied inbound", show: show ip interface Ethernet1/0, has: 'Inbound +access list is 110$'}
+      - {at: pc1, say: "Port 80 is open", run: "timeout 3 bash -c 'echo > /dev/tcp/192.168.3.10/80' && echo OPEN || echo CLOSED", has: OPEN}
+      - {at: pc1, say: "Port 8080 is closed", run: "timeout 3 bash -c 'echo > /dev/tcp/192.168.3.10/8080' && echo OPEN || echo CLOSED", has: CLOSED}
+  - do: PC1 must also be unable to ping SRV, while it can still ping PC2 and its gateway.
+    hint: "ICMP is part of IP. A deny ip line for SRV already covers it."
+    checks:
+      - {at: pc1, say: "SRV does not answer pings", ping: 192.168.3.10, ok: false}
+      - {at: pc1, say: "PC2 answers", ping: 192.168.2.10}
+      - {at: pc1, say: "The gateway answers", ping: 192.168.1.1}
+  - do: Leave PC2 unaffected, and log what PC1 is refused.
+    hint: "Add log to the deny line. The match counters show whether it is used."
+    checks:
+      - {at: pc2, say: "PC2 can open port 8080", run: "timeout 3 bash -c 'echo > /dev/tcp/192.168.3.10/8080' && echo OPEN || echo CLOSED", has: OPEN}
+      - {at: r1, say: "The deny line logs and has matches", show: show ip access-lists 110, has: 'deny ip .*192\.168\.3\..* log .*match'}
+solution:
+  r1: |
+    access-list 110 permit tcp 192.168.1.0 0.0.0.255 host 192.168.3.10 eq www
+    access-list 110 deny ip any host 192.168.3.10 log
+    access-list 110 permit ip any any
+    interface Ethernet1/0
+     ip access-group 110 in

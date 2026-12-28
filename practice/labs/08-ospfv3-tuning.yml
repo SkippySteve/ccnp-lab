@@ -1,0 +1,79 @@
+title: OSPFv3 point-to-point links, passive interfaces and summaries
+module: Module 6. OSPFv3 optimization
+links: [12, 23]
+scenario: >
+  OSPFv3 process 1 runs with link 12 in area 1 and link 23 in area 0. R1 owns four IPv6 networks,
+  2001:db8:1::/64 to 2001:db8:1:3::/64, and a user LAN, 2001:db8:a::/64, on Ethernet1/0.
+start:
+  r1: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 1.1.1.1
+    interface Loopback10
+     ipv6 address 2001:DB8:1:0::1/64
+     ipv6 ospf 1 area 1
+     ipv6 ospf network point-to-point
+    interface Loopback11
+     ipv6 address 2001:DB8:1:1::1/64
+     ipv6 ospf 1 area 1
+     ipv6 ospf network point-to-point
+    interface Loopback12
+     ipv6 address 2001:DB8:1:2::1/64
+     ipv6 ospf 1 area 1
+     ipv6 ospf network point-to-point
+    interface Loopback13
+     ipv6 address 2001:DB8:1:3::1/64
+     ipv6 ospf 1 area 1
+     ipv6 ospf network point-to-point
+    interface Ethernet1/0
+     ipv6 address 2001:DB8:A::1/64
+     ipv6 ospf 1 area 1
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:12::1/64
+     ipv6 ospf 1 area 1
+  r2: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 2.2.2.2
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:12::2/64
+     ipv6 ospf 1 area 1
+    interface Ethernet0/2
+     ipv6 address 2001:DB8:23::2/64
+     ipv6 ospf 1 area 0
+  r3: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 3.3.3.3
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:23::3/64
+     ipv6 ospf 1 area 0
+tasks:
+  - do: Remove the designated router election from links 12 and 23.
+    hint: "ipv6 ospf network point-to-point on both ends."
+    checks:
+      - {at: r1 r3, say: "R2 is FULL with no DR role", show: show ospfv3 neighbor, has: '2\.2\.2\.2 +\d+ +FULL/ +-'}
+  - do: Stop sending OSPFv3 hellos to R1's user LAN, but keep advertising it.
+    hint: "passive-interface goes under the OSPFv3 process."
+    checks:
+      - {at: r1, say: "Ethernet1/0 is passive", show: show ospfv3 interface Ethernet1/0, has: No Hellos \(Passive interface\)}
+      - {at: r3, say: "2001:DB8:A::/64 is still learned", show: show ipv6 route ospf, has: '2001:DB8:A::/64'}
+  - do: Summarize R1's four 2001:db8:1 networks into one prefix in area 0.
+    hint: "Four /64 networks fit in a /62. Use area 1 range on the ABR."
+    checks:
+      - {at: r3, say: "Only the /62 is learned", show: show ipv6 route ospf, has: '2001:DB8:1::/62', lacks: '2001:DB8:1:\S*/64'}
+      - {at: r3, say: "R1 still answers", ping: "2001:DB8:1:3::1"}
+solution:
+  r1: |
+    ipv6 router ospf 1
+     passive-interface Ethernet1/0
+    interface Ethernet0/1
+     ipv6 ospf network point-to-point
+  r2: |
+    ipv6 router ospf 1
+     area 1 range 2001:DB8:1::/62
+    interface range Ethernet0/1 - 2
+     ipv6 ospf network point-to-point
+  r3: |
+    interface Ethernet0/1
+     ipv6 ospf network point-to-point

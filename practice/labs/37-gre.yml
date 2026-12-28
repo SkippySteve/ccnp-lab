@@ -1,0 +1,48 @@
+title: Connect two offices with a GRE tunnel
+module: Module 23. GRE tunnels
+links: [12, 23]
+scenario: >
+  R1 and R3 are two offices. R2 is the internet: it knows only links 12 and 23, never the office
+  LANs. Connect the offices with a tunnel and run OSPF through it.
+start:
+  r1: |
+    ip route 0.0.0.0 0.0.0.0 10.1.12.2
+  r3: |
+    ip route 0.0.0.0 0.0.0.0 10.1.23.2
+tasks:
+  - do: Create Tunnel0 between R1 and R3 with 172.16.13.0/30. R1 is .1 and R3 is .2. The endpoints are the WAN addresses.
+    hint: "tunnel source Ethernet0/1 and tunnel destination with the other router's WAN address. GRE is the default mode."
+    checks:
+      - {at: r1 r3, say: "Tunnel0 is up and uses GRE", show: show interfaces Tunnel0, has: [Tunnel0 is up, line protocol is up, protocol/transport GRE/IP]}
+      - {at: r1, say: "The other end answers", ping: 172.16.13.2}
+  - do: Leave room for the GRE header. Set the tunnel IP MTU to 1400 and adjust the TCP MSS to 1360.
+    hint: "GRE adds 24 bytes. The two commands are ip mtu and ip tcp adjust-mss."
+    checks:
+      - {at: r1 r3, say: "The MTU is 1400 and the MSS 1360", show: show running-config interface Tunnel0, has: [ip mtu 1400, ip tcp adjust-mss 1360]}
+  - do: Run OSPF 1 in area 0 on the tunnel and the LANs, but not on the WAN. PC1 must reach SRV.
+    hint: "If the tunnel endpoint is learned through the tunnel, it goes down with a recursive routing error."
+    checks:
+      - {at: r1, say: "R3 is a FULL neighbor on Tunnel0", show: show ip ospf neighbor, has: 'FULL/.*Tunnel0'}
+      - {at: r1, say: "OSPF is not on the WAN", show: show ip ospf interface brief, has: ^Tu0, lacks: ^Et0/1}
+      - {at: pc1, say: "SRV answers", ping: 192.168.3.10}
+solution:
+  r1: |
+    interface Tunnel0
+     ip address 172.16.13.1 255.255.255.252
+     ip mtu 1400
+     ip tcp adjust-mss 1360
+     tunnel source Ethernet0/1
+     tunnel destination 10.1.23.3
+    router ospf 1
+     network 172.16.13.0 0.0.0.3 area 0
+     network 192.168.1.0 0.0.0.255 area 0
+  r3: |
+    interface Tunnel0
+     ip address 172.16.13.2 255.255.255.252
+     ip mtu 1400
+     ip tcp adjust-mss 1360
+     tunnel source Ethernet0/1
+     tunnel destination 10.1.12.1
+    router ospf 1
+     network 172.16.13.0 0.0.0.3 area 0
+     network 192.168.3.0 0.0.0.255 area 0

@@ -1,0 +1,63 @@
+title: Suggest an entrance with MED
+module: Module 10. BGP path selection
+links: [12, 23, 34, 14]
+scenario: >
+  R1 and R2 are AS 65010. R3 and R4 are AS 65020. The two companies connect twice: R1 to R4 over
+  link 14, and R2 to R3 over link 23. AS 65010 advertises 172.16.1.0/24
+  and 172.16.2.0/24 on both. AS 65020 agreed to honor your MED values.
+start:
+  r1: |
+    interface Loopback10
+     ip address 172.16.1.1 255.255.255.0
+    interface Loopback11
+     ip address 172.16.2.1 255.255.255.0
+    router bgp 65010
+     neighbor 10.1.12.2 remote-as 65010
+     neighbor 10.1.12.2 next-hop-self
+     neighbor 10.1.14.4 remote-as 65020
+     network 172.16.1.0 mask 255.255.255.0
+     network 172.16.2.0 mask 255.255.255.0
+  r2: |
+    interface Loopback10
+     ip address 172.16.1.2 255.255.255.0
+    interface Loopback11
+     ip address 172.16.2.2 255.255.255.0
+    router bgp 65010
+     neighbor 10.1.12.1 remote-as 65010
+     neighbor 10.1.12.1 next-hop-self
+     neighbor 10.1.23.3 remote-as 65020
+     network 172.16.1.0 mask 255.255.255.0
+     network 172.16.2.0 mask 255.255.255.0
+  r3: |
+    router bgp 65020
+     neighbor 10.1.34.4 remote-as 65020
+     neighbor 10.1.34.4 next-hop-self
+     neighbor 10.1.23.2 remote-as 65010
+  r4: |
+    router bgp 65020
+     neighbor 10.1.34.3 remote-as 65020
+     neighbor 10.1.34.3 next-hop-self
+     neighbor 10.1.14.1 remote-as 65010
+tasks:
+  - do: Advertise both prefixes with MED 200 from R1 and MED 100 from R2.
+    hint: "MED is called metric in IOS. Set it in an outbound route map on each router, then clear ip bgp * soft out."
+    checks:
+      - {at: r4, say: "R1's paths carry MED 200", show: show ip bgp neighbors 10.1.14.1 routes, has: ['172\.16\.1\.0/24 +10\.1\.14\.1 +200 ', '(172\.16\.2\.0/24)? +10\.1\.14\.1 +200 ']}
+      - {at: r3, say: "R2's paths carry MED 100", show: show ip bgp neighbors 10.1.23.2 routes, has: '172\.16\.1\.0/24 +10\.1\.23\.2 +100 '}
+  - do: Confirm the effect. R4 must send traffic for both prefixes across link 34 to R3.
+    hint: "MED is compared before the rule that prefers eBGP over iBGP, so R4 gives up its own link."
+    checks:
+      - {at: r4, say: "Both prefixes use link 34", show: show ip route bgp, has: ['172\.16\.1\.0 .*via 10\.1\.34\.3', '172\.16\.2\.0 .*via 10\.1\.34\.3']}
+solution:
+  r1: |
+    route-map TO-R4 permit 10
+     set metric 200
+    router bgp 65010
+     neighbor 10.1.14.4 route-map TO-R4 out
+    do clear ip bgp * soft out
+  r2: |
+    route-map TO-R3 permit 10
+     set metric 100
+    router bgp 65010
+     neighbor 10.1.23.3 route-map TO-R3 out
+    do clear ip bgp * soft out

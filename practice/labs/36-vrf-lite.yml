@@ -1,0 +1,80 @@
+title: Separate two customers with VRF-Lite
+module: Module 22. Network virtualization
+links: [13]
+scenario: >
+  R1 and R3 serve two customers. RED owns PC1's LAN on R1 and SRV's LAN on R3. BLUE owns Loopback20
+  on both routers: 172.16.1.1/24 on R1 and 172.16.3.1/24 on R3. The routers have one shared link, so
+  it needs one VLAN tag per customer.
+start:
+  r1: |
+    interface Loopback20
+     ip address 172.16.1.1 255.255.255.0
+  r3: |
+    interface Loopback20
+     ip address 172.16.3.1 255.255.255.0
+tasks:
+  - do: Create VRFs RED and BLUE on both routers. Put Ethernet1/0 in RED and Loopback20 in BLUE, with the same addresses.
+    hint: "vrf definition needs address-family ipv4. Joining a VRF removes the IP address, so enter it again."
+    checks:
+      - {at: r1, say: "The interfaces are in their VRFs", show: show ip vrf interfaces, has: ['Et1/0 +192\.168\.1\.1 +RED', 'Lo20 +172\.16\.1\.1 +BLUE']}
+      - {at: r3, say: "The interfaces are in their VRFs", show: show ip vrf interfaces, has: ['Et1/0 +192\.168\.3\.1 +RED', 'Lo20 +172\.16\.3\.1 +BLUE']}
+  - do: >
+      Split link 13 into Ethernet0/3.10 for RED (10.13.10.0/24) and Ethernet0/3.20 for BLUE
+      (10.13.20.0/24). Use the subinterface number as the VLAN tag and the router number as the host.
+    hint: "encapsulation dot1Q first, then vrf forwarding, then the address."
+    checks:
+      - {at: r1, say: "R3 answers in RED", ping: 10.13.10.3, vrf: RED}
+      - {at: r1, say: "R3 answers in BLUE", ping: 10.13.20.3, vrf: BLUE}
+  - do: Connect the sites of each customer with static or dynamic routing inside its VRF.
+    hint: "ip route vrf RED ... Every static route belongs to one table."
+    checks:
+      - {at: pc1, say: "PC1 reaches SRV inside RED", ping: 192.168.3.10}
+      - {at: r1, say: "BLUE reaches its other site", ping: 172.16.3.1, vrf: BLUE, source: Loopback20}
+      - {at: pc1, say: "PC1 cannot reach BLUE", ping: 172.16.3.1, ok: false}
+solution:
+  r1: |
+    vrf definition RED
+     address-family ipv4
+    vrf definition BLUE
+     address-family ipv4
+    interface Ethernet1/0
+     vrf forwarding RED
+     ip address 192.168.1.1 255.255.255.0
+    interface Loopback20
+     vrf forwarding BLUE
+     ip address 172.16.1.1 255.255.255.0
+    interface Ethernet0/3
+     no ip address
+    interface Ethernet0/3.10
+     encapsulation dot1Q 10
+     vrf forwarding RED
+     ip address 10.13.10.1 255.255.255.0
+    interface Ethernet0/3.20
+     encapsulation dot1Q 20
+     vrf forwarding BLUE
+     ip address 10.13.20.1 255.255.255.0
+    ip route vrf RED 192.168.3.0 255.255.255.0 10.13.10.3
+    ip route vrf BLUE 172.16.3.0 255.255.255.0 10.13.20.3
+  r3: |
+    vrf definition RED
+     address-family ipv4
+    vrf definition BLUE
+     address-family ipv4
+    interface Ethernet1/0
+     vrf forwarding RED
+     ip address 192.168.3.1 255.255.255.0
+    interface Loopback20
+     vrf forwarding BLUE
+     ip address 172.16.3.1 255.255.255.0
+    interface Ethernet0/3
+     no ip address
+    interface Ethernet0/3.10
+     encapsulation dot1Q 10
+     vrf forwarding RED
+     ip address 10.13.10.3 255.255.255.0
+    interface Ethernet0/3.20
+     encapsulation dot1Q 20
+     vrf forwarding BLUE
+     ip address 10.13.20.3 255.255.255.0
+    ip route vrf RED 192.168.1.0 255.255.255.0 10.13.10.1
+    ip route vrf BLUE 172.16.1.0 255.255.255.0 10.13.20.1

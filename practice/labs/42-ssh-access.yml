@@ -1,0 +1,36 @@
+title: Harden terminal access
+module: Module 30. Device access control
+scenario: >
+  Anyone who can reach R1 may try to log in as often as they like. Tighten it. Keep the admin account:
+  the grader and Ansible log in with it from the management network, 192.168.121.0/24 (192.168.122.0/24
+  on the second topology).
+tasks:
+  - do: Create user operator with privilege 1 and the secret OperPass1. Allow only SSH version 2 on all VTY lines.
+    hint: "Use secret, not password. transport input ssh under line vty 0 4."
+    checks:
+      - {at: pc1, say: "operator can log in from PC1 and is unprivileged", run: "sshpass -p OperPass1 ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 operator@192.168.1.1 show privilege 2>&1", has: privilege level is 1}
+      - {at: r1, say: "Only version 2 is accepted", show: show ip ssh, has: version 2.0}
+  - do: Allow logins only from PC1's LAN and the two management networks. Log refused attempts.
+    hint: "A standard ACL with access-class ... in vrf-also. Without vrf-also, the management VRF is refused."
+    checks:
+      - {at: r1, say: "The VTY lines have an access class", show: show running-config | section ^line vty, has: 'access-class \S+ in vrf-also'}
+      - {at: r1, say: "The ACL permits PC1's LAN and logs the rest", show: show ip access-lists, has: ['permit 192\.168\.1\.0, wildcard bits 0\.0\.0\.255', 'deny +any log']}
+  - do: Drop idle sessions after 5 minutes. Block all logins for 60 seconds after 3 failures within 30 seconds.
+    hint: "exec-timeout 5 0 on the lines, and the global login block-for command."
+    checks:
+      - {at: r1, say: "Idle sessions end after 5 minutes", show: show running-config | section ^line vty, has: exec-timeout 5 0}
+      - {at: r1, say: "Login blocking is set", show: show running-config | include ^login block, has: login block-for 60 attempts 3 within 30}
+solution:
+  r1: |
+    username operator privilege 1 secret OperPass1
+    ip ssh version 2
+    ip access-list standard ADMINS
+     permit 192.168.1.0 0.0.0.255
+     permit 192.168.121.0 0.0.0.255
+     permit 192.168.122.0 0.0.0.255
+     deny any log
+    login block-for 60 attempts 3 within 30
+    line vty 0 4
+     access-class ADMINS in vrf-also
+     exec-timeout 5 0
+     transport input ssh

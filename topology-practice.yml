@@ -1,0 +1,49 @@
+---
+# Fixed cabling for every lab in practice/labs. Each lab is loaded onto it as configuration.
+name: ospf
+provider: clab
+defaults.device: iol
+defaults.devices.iol.clab.image: vrnetlab/cisco_iol:17.18.02
+defaults.devices.ioll2.clab.image: vrnetlab/cisco_iol:L2-17.18.02
+defaults.devices.linux.clab.image: ccnp-host:1
+groups:
+  routers:
+    members: [r1, r2, r3, r4]
+  switches:
+    members: [sw1, sw2, sw3]
+    device: ioll2
+  computers:
+    members: [pc1, pc2, srv]
+    device: linux
+nodes:
+  r1: {id: 1}
+  r2: {id: 2}
+  r3: {id: 3}
+  r4: {id: 4}
+  sw1: {id: 5}
+  sw2: {id: 6}
+  sw3: {id: 7}
+  pc1: {id: 8}
+  pc2: {id: 9}
+  srv: {id: 10}
+# ifindex 1 is Ethernet0/1 and ifindex 4 is Ethernet1/0
+links:
+  - {r1: {ifindex: 1}, r2: {ifindex: 1}, prefix: false}
+  - {r2: {ifindex: 2}, r3: {ifindex: 1}, prefix: false}
+  - {r3: {ifindex: 2}, r4: {ifindex: 1}, prefix: false}
+  - {r1: {ifindex: 2}, r4: {ifindex: 2}, prefix: false}
+  - {r1: {ifindex: 3}, r3: {ifindex: 3}, prefix: false}
+  - {r2: {ifindex: 3}, r4: {ifindex: 3}, prefix: false}
+  - {sw1: {ifindex: 1}, sw2: {ifindex: 1}, prefix: false}
+  - {sw1: {ifindex: 2}, sw2: {ifindex: 2}, prefix: false}
+  - {sw1: {ifindex: 3}, sw3: {ifindex: 1}, prefix: false}
+  - {sw1: {ifindex: 4}, sw3: {ifindex: 2}, prefix: false}
+  - {sw2: {ifindex: 3}, sw3: {ifindex: 3}, prefix: false}
+  - {sw2: {ifindex: 4}, sw3: {ifindex: 4}, prefix: false}
+  - {sw1: {ifindex: 5}, r1: {ifindex: 4}, prefix: false}
+  - {sw2: {ifindex: 5}, r2: {ifindex: 4}, prefix: false}
+  - {sw3: {ifindex: 5}, r3: {ifindex: 4}, prefix: false}
+  - {sw3: {ifindex: 6}, r4: {ifindex: 4}, prefix: false}
+  - {sw1: {ifindex: 6}, pc1: {ifindex: 1}, prefix: false}
+  - {sw2: {ifindex: 6}, pc2: {ifindex: 1}, prefix: false}
+  - {sw3: {ifindex: 7}, srv: {ifindex: 1}, prefix: false}

@@ -1,0 +1,49 @@
+title: Edit a named ACL without breaking it
+module: Module 32. Named and IPv6 ACLs
+links: [12, 23]
+scenario: >
+  OSPF connects PC1, PC2 and SRV through R1, R2 and R3. SRV runs web servers on
+  TCP ports 80 and 8080. ACL SERVERS on R3 protects them, but it was written in a hurry.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r2: *ospf
+  r3: |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+    ip access-list extended SERVERS
+     10 permit ospf any any
+     20 deny tcp any host 192.168.3.10
+     30 permit tcp any host 192.168.3.10 eq 80
+     40 permit icmp any any
+    interface Ethernet0/1
+     ip access-group SERVERS in
+  srv: |
+    cd /tmp; setsid python3 -m http.server 80 >/dev/null 2>&1 </dev/null &
+    cd /tmp; setsid python3 -m http.server 8080 >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Port 80 on SRV should be open to everyone, but line 20 hides line 30. Move line 30 in front of it. Keep lines 20 and 40.
+    hint: "Remove line 30 first with no 30, because IOS ignores a line that already exists elsewhere in the list. Then add it with a number below 20."
+    checks:
+      - {at: pc1, say: "PC1 can open port 80", run: "timeout 3 bash -c 'echo > /dev/tcp/192.168.3.10/80' && echo OPEN || echo CLOSED", has: OPEN}
+      - {at: r3, say: "Lines 20 and 40 are unchanged", show: show ip access-lists SERVERS, has: ['20 deny tcp any host 192\.168\.3\.10', '40 permit icmp any any']}
+      - {at: r3, say: "Line 30 is gone", show: show ip access-lists SERVERS, has: 20 deny tcp, lacks: '^ +30 '}
+  - do: Only PC2 (192.168.2.10) may open port 8080.
+    hint: "Another line before 20, with host 192.168.2.10 as the source."
+    checks:
+      - {at: pc2, say: "PC2 can open port 8080", run: "timeout 3 bash -c 'echo > /dev/tcp/192.168.3.10/8080' && echo OPEN || echo CLOSED", has: OPEN}
+      - {at: pc1, say: "PC1 cannot open port 8080", run: "timeout 3 bash -c 'echo > /dev/tcp/192.168.3.10/8080' && echo OPEN || echo CLOSED", has: CLOSED}
+  - do: Stop PC1 (192.168.1.10) from pinging SRV. PC2 must still be able to. Leave the ACL applied.
+    hint: "The deny goes before line 40. Never delete the list to edit it: an interface with a missing ACL permits everything."
+    checks:
+      - {at: pc1, say: "SRV does not answer PC1's pings", ping: 192.168.3.10, ok: false}
+      - {at: pc2, say: "SRV answers PC2's pings", ping: 192.168.3.10}
+      - {at: r3, say: "SERVERS is applied inbound", show: show ip interface Ethernet0/1, has: Inbound +access list is SERVERS}
+solution:
+  r3: |
+    ip access-list extended SERVERS
+     no 30
+     12 permit tcp any host 192.168.3.10 eq 80
+     14 permit tcp host 192.168.2.10 host 192.168.3.10 eq 8080
+     35 deny icmp host 192.168.1.10 host 192.168.3.10

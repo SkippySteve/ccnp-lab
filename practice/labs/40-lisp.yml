@@ -1,0 +1,55 @@
+title: Separate identity from location with LISP
+module: Module 25. Overlay networking
+links: [12, 23]
+scenario: >
+  R1 and R3 are sites. R2 is the core and will be the LISP map server and map resolver. The core
+  routes only the locators, 10.0.0.1 to 10.0.0.3, and knows nothing about the site LANs.
+start:
+  r1: &core |
+    router ospf 1
+     network 10.0.0.0 0.255.255.255 area 0
+  r2: *core
+  r3: *core
+tasks:
+  - do: Make R2 the map server and map resolver. Define site SITE1 for 192.168.1.0/24 and SITE3 for 192.168.3.0/24, both with key LispKey1.
+    hint: "Under router lisp: site NAME with authentication-key and eid-prefix, then ipv4 map-server and ipv4 map-resolver."
+    checks:
+      - {at: r2, say: "Both sites have registered", show: show lisp site, has: ['SITE1 .*(yes|up).*192\.168\.1\.0/24', 'SITE3 .*(yes|up).*192\.168\.3\.0/24']}
+  - do: Make R1 and R3 tunnel routers (ITR and ETR) for their LANs, with Loopback0 as the locator and R2 as the map server and resolver.
+    hint: "database-mapping EID/len locator priority 1 weight 100, then ipv4 itr, ipv4 etr and their map-resolver and map-server lines."
+    checks:
+      - {at: r1, say: "R1 maps its LAN to 10.0.0.1", show: show ip lisp database, has: ['192\.168\.1\.0/24', '10\.0\.0\.1']}
+      - {at: r3, say: "R3 maps its LAN to 10.0.0.3", show: show ip lisp database, has: ['192\.168\.3\.0/24', '10\.0\.0\.3']}
+  - do: PC1 must reach SRV, while R2's routing table still has no route to either LAN.
+    hint: "The first packet triggers a map request, so ping twice. Then look at show ip lisp map-cache."
+    checks:
+      - {at: pc1, say: "SRV answers", ping: 192.168.3.10}
+      - {at: r1, say: "The map cache points to 10.0.0.3", show: show ip lisp map-cache, has: ['192\.168\.3\.0/24', '10\.0\.0\.3']}
+      - {at: r2, say: "The core has no route to the LANs", show: show ip route, lacks: '192\.168\.[13]\.0'}
+solution:
+  r2: |
+    router lisp
+     site SITE1
+      authentication-key LispKey1
+      eid-prefix 192.168.1.0/24
+      exit
+     site SITE3
+      authentication-key LispKey1
+      eid-prefix 192.168.3.0/24
+      exit
+     ipv4 map-server
+     ipv4 map-resolver
+  r1: |
+    router lisp
+     database-mapping 192.168.1.0/24 10.0.0.1 priority 1 weight 100
+     ipv4 itr map-resolver 10.0.0.2
+     ipv4 itr
+     ipv4 etr map-server 10.0.0.2 key LispKey1
+     ipv4 etr
+  r3: |
+    router lisp
+     database-mapping 192.168.3.0/24 10.0.0.3 priority 1 weight 100
+     ipv4 itr map-resolver 10.0.0.2
+     ipv4 itr
+     ipv4 etr map-server 10.0.0.2 key LispKey1
+     ipv4 etr

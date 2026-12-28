@@ -1,0 +1,32 @@
+title: Stop a root takeover with Root Guard
+module: Module 20. Spanning tree security
+scenario: >
+  SW3 belongs to another department. Someone set its priority to 0, and it is now the root for VLAN
+  11. SW1 and SW2 are your core switches. You may not log in to change SW3.
+start:
+  sw3: |
+    spanning-tree vlan 11 priority 0
+tasks:
+  - do: Set the priority for VLAN 11 to 4096 on SW1 and 8192 on SW2. This is not enough to win the election.
+    hint: "0 beats 4096. That is why the next task is needed."
+    checks:
+      - {at: sw1, say: "SW1's priority is 4096", show: show spanning-tree vlan 11, has: 'Bridge ID +Priority +4107 '}
+      - {at: sw2, say: "SW2's priority is 8192", show: show spanning-tree vlan 11, has: 'Bridge ID +Priority +8203 '}
+  - do: Refuse a root bridge behind the ports that lead to SW3 (SW1 Et0/3 and Et1/0, SW2 Et0/3 and Et1/0).
+    hint: "spanning-tree guard root on each of the four ports."
+    checks:
+      - {at: sw1 sw2, say: "Et0/3 and Et1/0 have Root Guard", show: show running-config | section ^interface Ethernet, has: ['interface Ethernet0/3\n(?: .*\n)*? spanning-tree guard root', 'interface Ethernet1/0\n(?: .*\n)*? spanning-tree guard root']}
+  - do: Confirm that SW1 is the root again, and that the ports to SW3 are blocked as root-inconsistent.
+    hint: "show spanning-tree inconsistentports. The ports recover by themselves when SW3 stops claiming the role."
+    checks:
+      - {at: sw1, say: "SW1 is the root for VLAN 11", show: show spanning-tree vlan 11, has: This bridge is the root}
+      - {at: sw1 sw2, say: "Both ports are root-inconsistent", show: show spanning-tree inconsistentports, has: ['VLAN0011 +Ethernet0/3 +Root Inconsistent', 'VLAN0011 +Ethernet1/0 +Root Inconsistent']}
+solution:
+  sw1: |
+    spanning-tree vlan 11 priority 4096
+    interface range Ethernet0/3 , Ethernet1/0
+     spanning-tree guard root
+  sw2: |
+    spanning-tree vlan 11 priority 8192
+    interface range Ethernet0/3 , Ethernet1/0
+     spanning-tree guard root
