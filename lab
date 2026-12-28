@@ -30,9 +30,12 @@ USAGE = """Usage: ./lab COMMAND [local-media]
           Deploy Cisco IOL in Containerlab. Supply licensed media once.
  switches [FCS.zip|FCS.iso|ioll2-xe-17-18-02.tar.gz]
           Deploy three Cisco routers and two IOL-L2 switches
- sw1|sw2  Open a switch CLI in the five-node lab
+ practice [COMMAND]
+          Graded CCNP labs. Without a COMMAND, list the labs and commands
+ sw1|sw2|sw3  Open a switch CLI
  frr      Deploy the original FRRouting lab instead
- r1|r2|r3 Open a router CLI (type exit to return)
+ r1|r2|r3|r4 Open a router CLI (type exit to return)
+ pc1|pc2|srv  Open a computer's shell in the practice topology
  play NAME.yml [options]
           Run a Cisco playbook from automation/playbooks (play lists files)
  pyats ARGS
@@ -167,6 +170,15 @@ def play(file, *extra):
     run("ansible-playbook", "-i", "inventory.yml", file, *extra)
 
 
+def deploy(platform):
+    from import_iol import NAME, SWITCH
+    if not (STATE / NAME).is_file():
+        sys.exit("Supply licensed FCS ZIP/ISO media or stage the router archive with ./lab up first.")
+    if platform != "iol" and not (STATE / SWITCH).is_file():
+        sys.exit(f"First run requires ./lab switches /path/to/{SWITCH} or an FCS ZIP/ISO.")
+    play("site.yml", "-e", "lab_platform=" + platform)
+
+
 def router_playbook(name, options):
     source = ROOT / "automation"
     books = source / "playbooks"
@@ -230,10 +242,7 @@ PYATS_HELP = """Arguments go straight to the standard pyats command. Examples:
  ./lab pyats shell --testbed-file testbed.yml"""
 
 
-def pyats(args):
-    if not args:
-        print(PYATS_HELP)
-        return
+def install_pyats():
     host = "lab@127.0.0.1"
     installed = sp.run([*SSH, host, "/opt/pyats/bin/python -c 'from importlib.metadata import version; "
                         "print(version(\"pyats\"))'"], stdout=sp.PIPE, stderr=sp.DEVNULL, text=True)
@@ -241,6 +250,13 @@ def pyats(args):
         print("Installing pyATS in Debian. This downloads several hundred MB once.", flush=True)
         play("pyats.yml", "-e", "pyats_version=" + PYATS_VERSION)
 
+
+def pyats(args):
+    if not args:
+        print(PYATS_HELP)
+        return
+    host = "lab@127.0.0.1"
+    install_pyats()
     # Refresh the tests and testbed. Snapshots in ~/pyats stay until the VM is destroyed.
     with tempfile.TemporaryFile() as payload:
         with tarfile.open(fileobj=payload, mode="w") as archive:
@@ -260,6 +276,69 @@ tar -xf - -C tests
 mv testbed.tmp testbed.yml
 """, stdin=payload)
     ssh("cd ~/pyats && PATH=/opt/pyats/bin:$PATH exec pyats " + shlex.join(args),
+        tty=sys.stdin.isatty() and sys.stdout.isatty())
+
+
+# A second practice topology, used only to run self-tests in parallel. It needs about 1.6 GB.
+COPY_UP = """set -eu
+cd ~/ospf
+grep -q '^ *pc1:' clab.yml && test -f netlab.lock || { echo 'Run ./lab practice up first.' >&2; exit 1; }
+test ! -f ~/ospf-2/netlab.lock || { echo 'The copy is already running.'; exit 0; }
+free=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)
+test "$free" -ge 2300 || { echo "Only $free MB is free in the VM. A copy needs 2300." >&2; exit 1; }
+mkdir -p ~/ospf-2
+cp topology.yml ~/ospf-2/topology.yml
+cd ~/ospf-2
+PATH=/opt/netlab/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+netlab up --plugin multilab -s defaults.multilab.id=122
+"""
+COPY_DOWN = """if test -f ~/ospf-2/netlab.lock; then
+    cd ~/ospf-2 && /opt/netlab/bin/netlab down --cleanup
+fi"""
+
+
+def practice(args):
+    if args == ["up"]:
+        deploy("practice")
+        install_pyats()
+        args = ["prepare"]
+    elif args and not running():
+        sys.exit("VM is off. Run ./lab practice up first.")
+    if not args or args == ["list"]:  # works without the VM
+        run(sys.executable, "practice/grade.py", "list")
+        return
+    if args and args[0] == "copy":
+        if args[1:] not in ([], ["stop"]):
+            sys.exit("Usage: ./lab practice copy [stop]")
+        ssh(COPY_DOWN if args[1:] else COPY_UP)
+        return
+    files = {"make_testbed.py": ROOT / "tests/make_testbed.py"}
+    for path in sorted((ROOT / "practice").glob("**/[!.]*")):
+        if path.is_file() and not path.is_symlink() and path.suffix in (".py", ".yml"):
+            files[str(path.relative_to(ROOT / "practice"))] = path
+    # A new directory for each version, so that a running self-test keeps the files it started with.
+    digest = hashlib.sha256()
+    for name, path in files.items():
+        digest.update(name.encode() + b"\0" + path.read_bytes())
+    tool = "tool-" + digest.hexdigest()[:12]
+    with tempfile.TemporaryFile() as payload:
+        with tarfile.open(fileobj=payload, mode="w") as archive:
+            for name, path in files.items():
+                archive.add(path, arcname=name)
+        payload.seek(0)
+        run(*SSH, "lab@127.0.0.1", f"""set -eu
+umask 077
+grep -q '^ *pc1:' ~/ospf/clab.yml 2>/dev/null && test -f ~/ospf/netlab.lock && test -x /opt/pyats/bin/python ||
+    {{ echo 'The practice topology is not running. Use ./lab practice up.' >&2; exit 1; }}
+mkdir -p ~/practice
+cd ~/practice
+find . -maxdepth 1 -name 'tool*' ! -name {tool} -mmin +240 -exec rm -rf {{}} +
+rm -rf new.$$
+mkdir new.$$
+tar -xf - -C new.$$
+if test -d {tool}; then touch {tool}; rm -rf new.$$; else mv new.$$ {tool}; fi
+""", stdin=payload)
+    ssh(f"cd ~/practice && exec /opt/pyats/bin/python {tool}/grade.py " + shlex.join(args),
         tty=sys.stdin.isatty() and sys.stdout.isatty())
 
 
@@ -313,7 +392,7 @@ def main(cmd, media=None, *options):
         cmd = "gui"
     if cmd == "graph" and media != "mermaid":
         sys.exit("Usage: ./lab graph [mermaid]")
-    if cmd not in ("play", "pyats") and (options or (media and cmd not in ("up", "switches", "graph", "gui"))):
+    if cmd not in ("play", "pyats", "practice") and (options or (media and cmd not in ("up", "switches", "graph", "gui"))):
         sys.exit(USAGE)
     if cmd in ("help", "-h", "--help"):
         print(USAGE)
@@ -326,8 +405,10 @@ def main(cmd, media=None, *options):
         doctor()
     elif cmd == "boot":
         boot()
+    elif cmd == "practice":
+        practice([media, *options] if media else [])
     elif cmd in ("up", "switches"):
-        from import_iol import stage, NAME, SWITCH
+        from import_iol import stage, SWITCH
         if media:
             print("Cisco IOL requires rights to use this software outside CML.", flush=True)
             source = Path(media)
@@ -335,11 +416,7 @@ def main(cmd, media=None, *options):
                 stage(source, STATE)
             if cmd == "switches":
                 stage(source, STATE, SWITCH)
-        if not (STATE / NAME).is_file():
-            sys.exit("Supply licensed FCS ZIP/ISO media or stage the router archive with ./lab up first.")
-        if cmd == "switches" and not (STATE / SWITCH).is_file():
-            sys.exit(f"First run requires ./lab switches /path/to/{SWITCH} or an FCS ZIP/ISO.")
-        play("site.yml", "-e", "lab_platform=" + ("switches" if cmd == "switches" else "iol"))
+        deploy("switches" if cmd == "switches" else "iol")
     elif cmd == "frr":
         play("site.yml", "-e", "lab_platform=frr")
     elif cmd == "destroy":
@@ -360,9 +437,9 @@ def main(cmd, media=None, *options):
     elif cmd == "status":
         print("VM running.", flush=True)
         ssh("docker ps --format 'table {{.Names}}\t{{.Status}}' || true")
-    elif cmd in ("sw1", "sw2"):
+    elif cmd in ("sw1", "sw2", "sw3", "r4", "pc1", "pc2", "srv"):
         ssh(f"cd ~/ospf && grep -q '^ *{cmd}:' clab.yml || "
-            "{ echo 'Start the five-node lab with ./lab switches first.' >&2; exit 1; }; "
+            f"{{ echo 'The running topology has no {cmd}.' >&2; exit 1; }}; "
             f"exec /opt/netlab/bin/netlab connect {cmd}", tty=True)
     elif cmd in ("r1", "r2", "r3"):
         ssh(f"cd ~/ospf || exit 1; if grep -q cisco_iol clab.yml; then "
@@ -371,20 +448,24 @@ def main(cmd, media=None, *options):
     elif cmd == "ssh":
         ssh("cd ~/ospf 2>/dev/null || cd ~; exec bash -i", tty=True)
     elif cmd == "check":
+        if sp.run([*SSH, "lab@127.0.0.1", "grep -q '^ *pc1:' ~/ospf/clab.yml"]).returncode == 0:
+            sys.exit("The practice topology is running. Use ./lab practice grade.")
         play("verify.yml")
     elif cmd in ("down", "reset", "stop"):
         if cmd == "reset":
             result = run(*SSH, "lab@127.0.0.1",
                          "if grep -q 'defaults.device: frr' ~/ospf/topology.yml; "
-                         "then echo frr; elif grep -q '^ *sw1:' ~/ospf/topology.yml; "
+                         "then echo frr; elif grep -q '^ *pc1:' ~/ospf/topology.yml; "
+                         "then echo practice; elif grep -q '^ *sw1:' ~/ospf/topology.yml; "
                          "then echo switches; else echo up; fi", capture_output=True, text=True)
             profile = result.stdout.strip()
-            if profile not in ("up", "switches", "frr"):
+            if profile not in ("up", "switches", "frr", "practice"):
                 sys.exit("Could not determine current lab type.")
         gui("stop")
+        ssh(COPY_DOWN)
         ssh("if test -f ~/ospf/netlab.lock; then cd ~/ospf && /opt/netlab/bin/netlab down --cleanup; fi")
         if cmd == "reset":
-            main(profile)
+            main(*(["practice", "up"] if profile == "practice" else [profile]))
         elif cmd == "stop":
             ssh("sudo systemd-run --on-active=2s /usr/bin/systemctl poweroff")
             for _ in range(60):

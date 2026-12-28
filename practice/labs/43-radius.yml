@@ -1,0 +1,36 @@
+title: Log in with RADIUS, and fall back to local users
+module: Module 30. Device access control
+links: [13]
+scenario: >
+  SRV (192.168.3.10) runs a RADIUS server with the shared key RadKey1. It knows the user raduser with
+  the password RadPass1, and also admin, so that the grader can still log in. Keep your own session
+  open while you test in another one.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r3: *ospf
+  srv: |
+    printf 'client lab {\n ipaddr = 0.0.0.0/0\n secret = RadKey1\n require_message_authenticator = no\n}\n' > /etc/freeradius/3.0/clients.conf
+    printf 'raduser Cleartext-Password := "RadPass1"\n Service-Type = NAS-Prompt-User,\n Cisco-AVPair = "shell:priv-lvl=15"\nadmin Cleartext-Password := "admin"\n Service-Type = NAS-Prompt-User,\n Cisco-AVPair = "shell:priv-lvl=15"\n' > /etc/freeradius/3.0/mods-config/files/authorize
+    freeradius
+tasks:
+  - do: Enable AAA on R1 and define RADIUS server SRV1 at 192.168.3.10, ports 1812 and 1813, with the key. Source requests from Loopback0.
+    hint: "aaa new-model first. Then radius server SRV1 with address ipv4 and key, and ip radius source-interface."
+    checks:
+      - {at: r1, say: "The server is defined", show: show running-config | section ^radius server|^ip radius, has: [radius server SRV1, address ipv4 192.168.3.10 auth-port 1812 acct-port 1813, source-interface Loopback0]}
+      - {at: r1, say: "The server accepts raduser", show: test aaa group radius raduser RadPass1 legacy, has: successfully authenticated}
+  - do: Authenticate logins with RADIUS first and local users second. Take the privilege level from RADIUS too.
+    hint: "aaa authentication login default group radius local, and the matching aaa authorization exec."
+    checks:
+      - {at: r1, say: "The method lists are right", show: show running-config | include ^aaa a, has: [aaa authentication login default group radius local, aaa authorization exec default group radius local]}
+      - {at: pc1, say: "raduser gets privilege 15 from PC1", run: "sshpass -p RadPass1 ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 raduser@192.168.1.1 show privilege 2>&1", has: privilege level is 15}
+solution:
+  r1: |
+    aaa new-model
+    radius server SRV1
+     address ipv4 192.168.3.10 auth-port 1812 acct-port 1813
+     key RadKey1
+    ip radius source-interface Loopback0
+    aaa authentication login default group radius local
+    aaa authorization exec default group radius local

@@ -1,0 +1,42 @@
+title: Let the router react with Embedded Event Manager
+module: Module 35. Embedded Event Manager
+links: [13]
+scenario: >
+  Someone keeps shutting Loopback100 on R1 by accident. Make the router repair it without your help,
+  and leave a note in the log.
+start:
+  r1: |
+    interface Loopback100
+     ip address 172.16.100.1 255.255.255.0
+tasks:
+  - do: >
+      Write applet KEEP-LO100. It starts when syslog reports that Loopback100 changed state to
+      administratively down, turns the interface back on, and logs the text LO100 repaired.
+    hint: "event syslog pattern, then numbered actions: cli command enable, configure terminal, and so on, and a syslog msg."
+    checks:
+      - {at: r1, say: "The applet is registered for a syslog event", show: show event manager policy registered, has: 'syslog[\s\S]*KEEP-LO100'}
+  - do: Test it. Shut Loopback100 yourself and watch it come back.
+    hint: "It should be up again within a few seconds. show event manager history events lists every run."
+    checks:
+      - {at: r1, say: "The applet has run", show: show event manager history events, has: 'applet: KEEP-LO100'}
+      - {at: r1, say: "The log has the message", show: show logging, has: 'KEEP-LO100: LO100 repaired'}
+      - {at: r1, say: "Loopback100 is up", show: show ip interface brief Loopback100, has: 'Loopback100 .* up +up'}
+  - do: Write applet HOURLY that saves the running configuration every hour with a watchdog timer.
+    hint: "event timer watchdog time 3600. The action is a cli command that copies the configuration."
+    checks:
+      - {at: r1, say: "HOURLY uses a 3600-second watchdog", show: show running-config | section ^event manager applet HOURLY, has: [event timer watchdog time 3600, 'action .* cli command "(write|copy run)']}
+solution:
+  r1: |
+    event manager applet KEEP-LO100
+     event syslog pattern "Interface Loopback100, changed state to administratively down"
+     action 1.0 cli command "enable"
+     action 2.0 cli command "configure terminal"
+     action 3.0 cli command "interface Loopback100"
+     action 4.0 cli command "no shutdown"
+     action 5.0 syslog msg "LO100 repaired"
+    event manager applet HOURLY
+     event timer watchdog time 3600
+     action 1.0 cli command "enable"
+     action 2.0 cli command "write memory"
+    interface Loopback100
+     shutdown

@@ -1,0 +1,84 @@
+title: Choose the exit with weight and local preference
+module: Module 10. BGP path selection
+links: [12, 23, 34, 14]
+scenario: >
+  R1 and R2 are AS 65010. R3 and R4 are AS 65020. The two companies connect twice: R1 to R4 over
+  link 14, and R2 to R3 over link 23. AS 65020 advertises 172.20.1.0/24
+  and 172.20.2.0/24 on both. You control AS 65010 and choose how traffic leaves it.
+start:
+  r1: |
+    interface Loopback10
+     ip address 172.16.1.1 255.255.255.0
+    interface Loopback11
+     ip address 172.16.2.1 255.255.255.0
+    router bgp 65010
+     neighbor 10.1.12.2 remote-as 65010
+     neighbor 10.1.12.2 next-hop-self
+     neighbor 10.1.14.4 remote-as 65020
+     network 172.16.1.0 mask 255.255.255.0
+     network 172.16.2.0 mask 255.255.255.0
+  r2: |
+    interface Loopback10
+     ip address 172.16.1.2 255.255.255.0
+    interface Loopback11
+     ip address 172.16.2.2 255.255.255.0
+    router bgp 65010
+     neighbor 10.1.12.1 remote-as 65010
+     neighbor 10.1.12.1 next-hop-self
+     neighbor 10.1.23.3 remote-as 65020
+     network 172.16.1.0 mask 255.255.255.0
+     network 172.16.2.0 mask 255.255.255.0
+  r3: |
+    interface Loopback10
+     ip address 172.20.1.3 255.255.255.0
+    interface Loopback11
+     ip address 172.20.2.3 255.255.255.0
+    router bgp 65020
+     neighbor 10.1.34.4 remote-as 65020
+     neighbor 10.1.34.4 next-hop-self
+     neighbor 10.1.23.2 remote-as 65010
+     network 172.20.1.0 mask 255.255.255.0
+     network 172.20.2.0 mask 255.255.255.0
+  r4: |
+    interface Loopback10
+     ip address 172.20.1.4 255.255.255.0
+    interface Loopback11
+     ip address 172.20.2.4 255.255.255.0
+    router bgp 65020
+     neighbor 10.1.34.3 remote-as 65020
+     neighbor 10.1.34.3 next-hop-self
+     neighbor 10.1.14.1 remote-as 65010
+     network 172.20.1.0 mask 255.255.255.0
+     network 172.20.2.0 mask 255.255.255.0
+tasks:
+  - do: Make link 23 the exit for the whole of AS 65010. Change only R2.
+    hint: >
+      Local preference travels to every iBGP neighbor and the highest value wins. Set it above 100 on
+      routes from R3, then refresh with clear ip bgp * soft in.
+    checks:
+      - {at: r1, say: "172.20.1.0 has a local preference above 100", show: show ip bgp 172.20.1.0, has: 'localpref (?!100\b)\d+'}
+      - {at: r1, say: "R1 reaches 172.20.1.0 through R2", show: show ip route 172.20.1.0, has: '\* 10\.1\.12\.2'}
+      - {at: r2, say: "R2 reaches 172.20.1.0 through R3", show: show ip route 172.20.1.0, has: '\* 10\.1\.23\.3'}
+  - do: As an exception, R1 must use its own link 14 for 172.20.2.0/24 only. R2 must not be affected.
+    hint: "Weight never leaves the router and is compared first. Match the prefix in a route map, and permit everything else."
+    checks:
+      - {at: r1, say: "172.20.2.0 leaves through R4", show: show ip route 172.20.2.0, has: '\* 10\.1\.14\.4'}
+      - {at: r1, say: "The path has a weight", show: show ip bgp 172.20.2.0, has: 'weight [1-9]'}
+      - {at: r1, say: "172.20.1.0 still leaves through R2", show: show ip route 172.20.1.0, has: '\* 10\.1\.12\.2'}
+      - {at: r2, say: "R2 still uses R3 for 172.20.2.0", show: show ip route 172.20.2.0, has: '\* 10\.1\.23\.3'}
+solution:
+  r1: |
+    ip prefix-list NET2 permit 172.20.2.0/24
+    route-map FROM-R4 permit 10
+     match ip address prefix-list NET2
+     set weight 100
+    route-map FROM-R4 permit 20
+    router bgp 65010
+     neighbor 10.1.14.4 route-map FROM-R4 in
+    do clear ip bgp * soft in
+  r2: |
+    route-map FROM-R3 permit 10
+     set local-preference 200
+    router bgp 65010
+     neighbor 10.1.23.3 route-map FROM-R3 in
+    do clear ip bgp * soft in

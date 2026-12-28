@@ -196,6 +196,73 @@ The launcher sends non-hidden regular files in `automation/{playbooks,group_vars
 
 New automation files stay local until you add them to the allowlist in `.gitignore`. Never commit credentials, backups or generated inventories.
 
+## Practice labs with a grader
+
+The `practice` directory has 49 graded labs for the CCNP ENCOR (350-401) exam. They follow the public module list of the [PingMyNetwork ENCOR course](https://pingmynetwork.com/network/ccnp-encor-350-401), so you can read a lesson there and practise it here. The scenarios, tasks and solutions were written for this project. This project is not connected to PingMyNetwork.
+
+You need the router and switch images. If another topology is running, save your work and run `./lab down` first.
+
+```bash
+./lab practice up          # deploy the practice topology, about two minutes
+./lab practice             # list the labs
+./lab practice start 3     # load a lab and show its tasks
+./lab r2                   # do the work
+./lab practice grade       # check it
+```
+
+The grader logs in with pyATS, reads the live state and says what is wrong:
+
+```
+PASS Task 1. Advertise R1's four networks into area 0 as one prefix that covers exactly those four.
+FAIL Task 2. Give that summary a fixed cost of 50, whatever the costs inside area 1 are.
+       r3: The metric is 60 on R3 (50 plus its own link) (not found in: show ip route 172.16.1.1)
+```
+
+It checks results, such as routes, neighbors and pings, wherever it can. Any configuration that gives the right result passes. Grading never changes a device, so run it as often as you like.
+
+`./lab practice hint 2` gives a hint for task 2. `./lab practice solution` prints one possible answer and `./lab practice solve` applies it. Starting a lab replaces the configuration of every device. Your previous configurations are saved in the VM under `~/practice/saved`.
+
+### Work by CLI or with Ansible
+
+The grader does not care how a change was made. To use Ansible, write an ordinary playbook in `automation/playbooks`. This one solves the first task of lab 3:
+
+```yaml
+- name: Summarize area 1 on the ABR
+  hosts: r2
+  gather_facts: false
+  tasks:
+    - name: Advertise one prefix for R1's networks
+      cisco.ios.ios_config:
+        parents: router ospf 1
+        lines:
+          - area 1 range 172.16.0.0 255.255.252.0
+```
+
+```bash
+./lab play summary.yml
+./lab practice grade
+```
+
+Use `routers`, `switches` or a device name as `hosts`. PC1, PC2 and SRV are Linux containers. Open them with `./lab pc1`.
+
+### Practice topology
+
+| Link | Ends | Network |
+| --- | --- | --- |
+| 12, 23, 34, 14, 13, 24 | Every pair of routers R1 to R4 | 10.1.LINK.0/24, host = router number |
+| Triangle | SW1, SW2 and SW3, two trunks per pair | VLANs 11 to 14 |
+| LANs | R1 and PC1, R2 and PC2, R3 and SRV, R4 | 192.168.ROUTER.0/24, VLANs 11 to 14 |
+
+Each lab turns on only the router links it needs. `Loopback0` is 10.0.0.N on router N. `./lab graph mermaid` prints the exact ports.
+
+### What is not covered
+
+These Cisco IOL images reject the commands for ERSPAN, NETCONF, RESTCONF and MACsec, so those lessons have no lab. SD-WAN, SD-Access, Catalyst Center, wireless, stateful switchover, next-generation firewalls and the Python and API lessons are theory here.
+
+### Add or change a lab
+
+A lab is one YAML file in `practice/labs` with a start configuration, tasks, checks and a solution. After an edit, run `./lab practice selftest NAME`. It proves that every task fails before the work and passes after the solution. Run it without a name to test all labs. `./lab practice copy` adds a second topology in the same VM, which halves the time and uses about 1.6 GB of its memory. `./lab practice copy stop` removes it. A self-test replaces the running lab, so save your work first.
+
 ## Test the network with pyATS
 
 [pyATS](https://developer.cisco.com/docs/pyats/) is Cisco's Python test framework. It logs in to the devices, turns `show` output into structured data and checks it. Use Ansible to change the network and pyATS to prove what changed.
@@ -235,6 +302,7 @@ Commands run in `~/pyats` inside Debian. Each run replaces `~/pyats/tests` with 
 | `./lab status` | Show VM and Docker status. |
 | `./lab ssh` | Open a Debian shell in ~/ospf. Inspect clab.yml, hosts.yml and node_files here. |
 | `./lab play` | List Cisco playbooks. Append a filename and Ansible options to run one. |
+| `./lab practice` | List the graded CCNP labs and their commands. |
 | `./lab pyats` | Show pyATS examples. Append standard pyats arguments to run them. |
 | `./lab gui` | Open Containerlab's web interface. Append `password` or `stop` to manage it. |
 | `./lab graph mermaid` | Print the deployed topology as a Mermaid diagram. |

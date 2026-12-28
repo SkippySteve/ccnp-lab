@@ -1,0 +1,62 @@
+title: Influence the entrance with AS-path prepending
+module: Module 10. BGP path selection
+links: [12, 23, 34, 14]
+scenario: >
+  R1 and R2 are AS 65010. R3 and R4 are AS 65020. The two companies connect twice: R1 to R4 over
+  link 14, and R2 to R3 over link 23. AS 65010 advertises 172.16.1.0/24
+  and 172.16.2.0/24 on both. You control only AS 65010 and want to choose how traffic arrives.
+start:
+  r1: |
+    interface Loopback10
+     ip address 172.16.1.1 255.255.255.0
+    interface Loopback11
+     ip address 172.16.2.1 255.255.255.0
+    router bgp 65010
+     neighbor 10.1.12.2 remote-as 65010
+     neighbor 10.1.12.2 next-hop-self
+     neighbor 10.1.14.4 remote-as 65020
+     network 172.16.1.0 mask 255.255.255.0
+     network 172.16.2.0 mask 255.255.255.0
+  r2: |
+    interface Loopback10
+     ip address 172.16.1.2 255.255.255.0
+    interface Loopback11
+     ip address 172.16.2.2 255.255.255.0
+    router bgp 65010
+     neighbor 10.1.12.1 remote-as 65010
+     neighbor 10.1.12.1 next-hop-self
+     neighbor 10.1.23.3 remote-as 65020
+     network 172.16.1.0 mask 255.255.255.0
+     network 172.16.2.0 mask 255.255.255.0
+  r3: |
+    router bgp 65020
+     neighbor 10.1.34.4 remote-as 65020
+     neighbor 10.1.34.4 next-hop-self
+     neighbor 10.1.23.2 remote-as 65010
+  r4: |
+    router bgp 65020
+     neighbor 10.1.34.3 remote-as 65020
+     neighbor 10.1.34.3 next-hop-self
+     neighbor 10.1.14.1 remote-as 65010
+tasks:
+  - do: Make link 14 unattractive for 172.16.1.0/24. Prepend AS 65010 twice to that prefix on R1.
+    hint: "Use an outbound route map with set as-path prepend, then clear ip bgp * soft out."
+    checks:
+      - {at: r1, say: "The route map prepends the AS", show: show running-config | section ^route-map, has: set as-path prepend 65010 65010}
+      - {at: r4, say: "R4 enters AS 65010 through R3 for 172.16.1.0", show: show ip route 172.16.1.0, has: '\* 10\.1\.34\.3'}
+      - {at: r4, say: "R4 sees the long path from R1", show: show ip bgp 172.16.1.0, has: 65010 65010 65010}
+  - do: Leave 172.16.2.0/24 alone, so that R4 keeps using link 14 for it. Prove that both prefixes are handled differently.
+    hint: "A route map ends with an implicit deny. Add a second permit entry with no match."
+    checks:
+      - {at: r4, say: "172.16.2.0 still uses link 14", show: show ip route 172.16.2.0, has: '\* 10\.1\.14\.1'}
+      - {at: r4, say: "172.16.1.0 uses link 34", show: show ip route 172.16.1.0, has: '\* 10\.1\.34\.3'}
+solution:
+  r1: |
+    ip prefix-list NET1 permit 172.16.1.0/24
+    route-map TO-R4 permit 10
+     match ip address prefix-list NET1
+     set as-path prepend 65010 65010
+    route-map TO-R4 permit 20
+    router bgp 65010
+     neighbor 10.1.14.4 route-map TO-R4 out
+    do clear ip bgp * soft out

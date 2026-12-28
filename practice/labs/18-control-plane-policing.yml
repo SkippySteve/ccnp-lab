@@ -1,0 +1,34 @@
+title: Protect the CPU with control plane policing
+module: Module 11. Network traffic control
+scenario: >
+  Someone on PC1's LAN can keep R1's CPU busy with pings. Limit what reaches the control plane, but
+  make sure that SSH management is never dropped. Traffic passing through R1 is not affected.
+tasks:
+  - do: Police ICMP to R1's control plane at 8000 bps and drop the excess.
+    hint: "ACL, then class map, then policy map with police, then service-policy input under control-plane."
+    checks:
+      - {at: r1, say: "A class polices at 8000 bps", show: show policy-map control-plane, has: cir 8000 bps}
+      - {at: pc1, say: "A burst of large pings loses packets", run: ping -q -c 40 -i 0.02 -s 1000 -W 1 192.168.1.1, has: ' [1-9]\d*(\.\d+)?% packet loss'}
+      - {at: pc1, say: "A slow ping still works", ping: 192.168.1.1}
+  - do: Add a class for SSH to R1 that measures at 32000 bps but transmits everything, even the excess.
+    hint: "police 32000 conform-action transmit exceed-action transmit. This is a common first step, to learn the normal rate."
+    checks:
+      - {at: r1, say: "The class matches SSH and never drops", show: show policy-map control-plane, has: 'cir 32000 bps[\s\S]*?exceeded [^\n]*\n +transmit'}
+      - {at: r1, say: "An ACL matches TCP port 22", show: show ip access-lists, has: 'permit tcp any .*eq 22'}
+solution:
+  r1: |
+    ip access-list extended CP-ICMP
+     permit icmp any any
+    ip access-list extended CP-SSH
+     permit tcp any any eq 22
+    class-map match-all CP-ICMP
+     match access-group name CP-ICMP
+    class-map match-all CP-SSH
+     match access-group name CP-SSH
+    policy-map COPP
+     class CP-SSH
+      police 32000 conform-action transmit exceed-action transmit
+     class CP-ICMP
+      police 8000 conform-action transmit exceed-action drop
+    control-plane
+     service-policy input COPP

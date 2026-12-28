@@ -47,3 +47,13 @@
 !/tests/make_testbed.py
 !/tests/baseline.py
 !/tests/baseline_job.py
+
+!/topology-practice.yml
+!/practice/
+/practice/*
+!/practice/grade.py
+!/practice/base.yml
+!/practice/host/
+!/practice/labs/
+/practice/labs/*
+!/practice/labs/[0-9][0-9]-*.yml

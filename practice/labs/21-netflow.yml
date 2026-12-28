@@ -1,0 +1,34 @@
+title: See who is talking with NetFlow
+module: Module 13. Monitoring
+links: [13]
+scenario: >
+  PC1 is sending a constant stream to SRV through R1. Find it with traditional NetFlow and export
+  the records to the collector on SRV.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r3: *ospf
+  pc1: setsid ping -i 0.5 192.168.3.10 >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Record flows that enter R1 from PC1's LAN.
+    hint: "ip flow ingress on the interface, then show ip cache flow."
+    checks:
+      - {at: r1, say: "Ethernet1/0 records ingress flows", show: show ip interface Ethernet1/0, has: 'Input features:.*Ingress-NetFlow'}
+      - {at: r1, say: "The flow from PC1 to SRV is in the cache", show: show ip cache flow, has: '^Et1/0 +192\.168\.1\.10 +\S+ +192\.168\.3\.10'}
+  - do: Export version 9 records to 192.168.3.10, UDP port 2055, sourced from Loopback0.
+    hint: "Three ip flow-export commands: version, destination and source."
+    checks:
+      - {at: r1, say: "The export settings match", show: show ip flow export, has: [Flow export v9 is enabled, '192\.168\.3\.10 +\(2055\)', Loopback0]}
+  - do: Send long-lived flows every minute instead of every 30 minutes.
+    hint: "ip flow-cache timeout active takes minutes."
+    checks:
+      - {at: r1, say: "The active timeout is 1 minute", show: show ip cache flow, has: Active flows timeout in 1 minutes}
+solution:
+  r1: |
+    interface Ethernet1/0
+     ip flow ingress
+    ip flow-export version 9
+    ip flow-export destination 192.168.3.10 2055
+    ip flow-export source Loopback0
+    ip flow-cache timeout active 1

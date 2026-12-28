@@ -1,0 +1,52 @@
+title: Filter IPv6 without breaking neighbor discovery
+module: Module 32. Named and IPv6 ACLs
+links: [13]
+scenario: >
+  PC1 is 2001:db8:a::10 behind R1, and SRV is 2001:db8:c::10 behind R3. Routing works. R1 needs an
+  ACL that ends with an explicit, logged deny. In IPv6 that line also blocks neighbor discovery.
+start:
+  r1: |
+    ipv6 unicast-routing
+    interface Ethernet1/0
+     ipv6 address 2001:DB8:A::1/64
+    interface Ethernet0/3
+     ipv6 address 2001:DB8:13::1/64
+    ipv6 route 2001:DB8:C::/64 2001:DB8:13::3
+  r3: |
+    ipv6 unicast-routing
+    interface Ethernet1/0
+     ipv6 address 2001:DB8:C::1/64
+    interface Ethernet0/3
+     ipv6 address 2001:DB8:13::3/64
+    ipv6 route 2001:DB8:A::/64 2001:DB8:13::1
+  pc1: |
+    sysctl -qw net.ipv6.conf.eth1.disable_ipv6=0
+    ip -6 addr replace 2001:db8:a::10/64 dev eth1 nodad
+    ip -6 route replace 2001:db8:c::/64 via 2001:db8:a::1
+  srv: |
+    sysctl -qw net.ipv6.conf.eth1.disable_ipv6=0
+    ip -6 addr replace 2001:db8:c::10/64 dev eth1 nodad
+    ip -6 route replace 2001:db8:a::/64 via 2001:db8:c::1
+    cd /tmp; setsid python3 -m http.server --bind :: 80 >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Create IPv6 ACL LAN-IN on R1 and apply it inbound on Ethernet1/0. Permit TCP port 80 to SRV, and end with deny ipv6 any any log.
+    hint: "The interface command is ipv6 traffic-filter, not access-group."
+    checks:
+      - {at: r1, say: "LAN-IN filters inbound traffic", show: show ipv6 interface Ethernet1/0, has: Inbound access list LAN-IN}
+      - {at: r1, say: "It ends with a logged deny", show: show ipv6 access-list LAN-IN, has: deny ipv6 any any log}
+      - {at: pc1, say: "SRV does not answer pings", ping: "2001:db8:c::10", ok: false}
+  - do: Keep neighbor discovery working. PC1 must find its gateway even with an empty neighbor table.
+    hint: "The invisible nd-na and nd-ns permits come only before the implicit deny. Your explicit deny beats them, so add them yourself."
+    checks:
+      - {at: r1, say: "nd-ns and nd-na are permitted", show: show ipv6 access-list LAN-IN, has: [permit icmp any any nd-ns, permit icmp any any nd-na]}
+      - {at: pc1, say: "Port 80 opens after the neighbor table is cleared", run: "ip -6 neigh flush dev eth1; timeout 6 bash -c 'echo > /dev/tcp/2001:db8:c::10/80' && echo OPEN || echo CLOSED", has: OPEN}
+      - {at: r1, say: "The permit for port 80 is used", show: show ipv6 access-list LAN-IN, has: 'permit tcp any .*eq (www|80) .*match'}
+solution:
+  r1: |
+    ipv6 access-list LAN-IN
+     permit icmp any any nd-ns
+     permit icmp any any nd-na
+     permit tcp any host 2001:DB8:C::10 eq www
+     deny ipv6 any any log
+    interface Ethernet1/0
+     ipv6 traffic-filter LAN-IN in

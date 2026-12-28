@@ -1,0 +1,56 @@
+title: A redundant gateway with VRRP
+module: "Module 16. First hop redundancy: VRRP"
+links: [13, 23]
+scenario: >
+  R1 (192.168.1.2) and R2 (192.168.1.3) both serve PC1's LAN on Ethernet1/0. PC1 uses 192.168.1.1
+  as its gateway, but no router owns that address yet. R3 and SRV are upstream, and OSPF is running.
+start:
+  r1: |
+    interface Ethernet1/0
+     ip address 192.168.1.2 255.255.255.0
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+     passive-interface Ethernet1/0
+  r2: |
+    interface Ethernet1/0
+     ip address 192.168.1.3 255.255.255.0
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+     passive-interface Ethernet1/0
+  r3: |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  sw2: |
+    interface Ethernet1/1
+     switchport access vlan 11
+tasks:
+  - do: Create VRRP group 1 with virtual address 192.168.1.1. R1 is master with priority 110. R2 keeps the default.
+    hint: "vrrp 1 ip on the interface. Unlike HSRP, VRRP preempts by default."
+    checks:
+      - {at: r1, say: "R1 is master with priority 110", show: show vrrp, has: [State is Master, Priority is 110, 'Virtual IP address is 192\.168\.1\.1']}
+      - {at: r2, say: "R2 is backup and sees R1", show: show vrrp, has: [State is Backup, 'Master Router is 192\.168\.1\.2']}
+      - {at: pc1, say: "SRV answers through the virtual gateway", ping: 192.168.3.10}
+  - do: Authenticate the group with the plain text string VrrpKey1. This image has no MD5 option for VRRP.
+    hint: "vrrp 1 authentication text. Anyone who captures a packet can read it."
+    checks:
+      - {at: r1 r2, say: "Text authentication is on", show: show vrrp, has: Authentication text}
+      - {at: r2, say: "R2 still accepts R1 as master", show: show vrrp, has: 'Master Router is 192\.168\.1\.2'}
+  - do: Advertise every 3 seconds on both routers, and lower R1's priority by 20 when Ethernet0/3 goes down (track object 1).
+    hint: "vrrp 1 timers advertise and vrrp 1 track 1 decrement 20. The timer must match on both routers."
+    checks:
+      - {at: r1 r2, say: "The advertisement interval is 3 seconds", show: show vrrp, has: '^ *Advertisement interval is 3\.000 sec'}
+      - {at: r1, say: "The group tracks object 1", show: show vrrp, has: 'Track object 1 state Up decrement 20'}
+solution:
+  r1: |
+    track 1 interface Ethernet0/3 line-protocol
+    interface Ethernet1/0
+     vrrp 1 ip 192.168.1.1
+     vrrp 1 priority 110
+     vrrp 1 authentication text VrrpKey1
+     vrrp 1 timers advertise 3
+     vrrp 1 track 1 decrement 20
+  r2: |
+    interface Ethernet1/0
+     vrrp 1 ip 192.168.1.1
+     vrrp 1 authentication text VrrpKey1
+     vrrp 1 timers advertise 3

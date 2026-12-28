@@ -1,0 +1,55 @@
+title: Multicast with PIM sparse mode and IGMP
+module: Modules 28 and 29. Multicast
+links: [12, 23]
+scenario: >
+  SRV will send a stream to group 239.1.1.1, and PC1's LAN wants to receive it. OSPF already runs
+  everywhere. R2 will be the rendezvous point.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r2: *ospf
+  r3: *ospf
+  srv: setsid ping -i 0.5 -t 8 -I eth1 239.1.1.1 >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Turn on multicast routing, and PIM sparse mode on links 12 and 23, all three Loopback0 interfaces and the LANs of R1 and R3.
+    hint: "ip multicast-routing first, then ip pim sparse-mode on each interface."
+    checks:
+      - {at: r2, say: "R1 and R3 are PIM neighbors", show: show ip pim neighbor, has: ['10\.1\.12\.1 ', '10\.1\.23\.3 ']}
+      - {at: r1 r3, say: "The LAN runs PIM", show: show ip pim interface, has: 'Ethernet1/0 '}
+  - do: Make R2's Loopback0 the rendezvous point on all three routers, with a static setting.
+    hint: "ip pim rp-address 10.0.0.2 goes on every router, including the RP."
+    checks:
+      - {at: r1 r2 r3, say: "The RP is 10.0.0.2", show: show ip pim rp mapping, has: 'RP: 10\.0\.0\.2'}
+  - do: Make R1 join 239.1.1.1 on Ethernet1/0 as if it were a receiver, and see SRV's stream arrive.
+    hint: "ip igmp join-group 239.1.1.1. Then check show ip mroute 239.1.1.1 for an (S,G) entry."
+    checks:
+      - {at: r1, say: "IGMP knows the group on the LAN", show: show ip igmp groups 239.1.1.1, has: '239\.1\.1\.1 +Ethernet1/0'}
+      - {at: r1, say: "Traffic from SRV flows to the group", show: show ip mroute 239.1.1.1, has: '\(192\.168\.3\.10, 239\.1\.1\.1\)'}
+solution:
+  r2: |
+    ip multicast-routing
+    ip pim rp-address 10.0.0.2
+    interface range Ethernet0/1 - 2
+     ip pim sparse-mode
+    interface Loopback0
+     ip pim sparse-mode
+  r1: |
+    ip multicast-routing
+    ip pim rp-address 10.0.0.2
+    interface Ethernet0/1
+     ip pim sparse-mode
+    interface Loopback0
+     ip pim sparse-mode
+    interface Ethernet1/0
+     ip pim sparse-mode
+     ip igmp join-group 239.1.1.1
+  r3: |
+    ip multicast-routing
+    ip pim rp-address 10.0.0.2
+    interface Ethernet0/1
+     ip pim sparse-mode
+    interface Loopback0
+     ip pim sparse-mode
+    interface Ethernet1/0
+     ip pim sparse-mode

@@ -1,0 +1,44 @@
+title: Build a Flexible NetFlow monitor
+module: Module 13. Monitoring
+links: [13]
+scenario: >
+  PC1 sends a short burst to SRV about every 20 seconds. This time you choose which fields form a flow. Use the
+  names REC, EXP and MON so that the grader can find your work.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r3: *ospf
+  pc1: setsid bash -c 'while :; do ping -c 4 -i 0.2 192.168.3.10; sleep 18; done' lab-traffic >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Create record REC. Key on IPv4 source, destination and protocol. Collect byte and packet counters.
+    hint: "match makes a key field, collect adds a value. The long keyword on counters is optional."
+    checks:
+      - {at: r1, say: "The key fields are right", show: show flow record REC, has: [match ipv4 source address, match ipv4 destination address, match ipv4 protocol]}
+      - {at: r1, say: "Bytes and packets are collected", show: show flow record REC, has: [collect counter bytes, collect counter packets]}
+  - do: Create exporter EXP to 192.168.3.10, UDP port 9995, sourced from Loopback0.
+    hint: "destination, source and transport udp, under flow exporter EXP."
+    checks:
+      - {at: r1, say: "The exporter settings match", show: show flow exporter name EXP, has: ['192\.168\.3\.10', '10\.0\.0\.1', 'Destination Port: +9995']}
+  - do: Create monitor MON from both, and watch traffic entering Ethernet1/0. Records must reach SRV.
+    hint: "ip flow monitor MON input on the interface. A flow is exported after 15 idle seconds, so wait for a burst to end."
+    checks:
+      - {at: r1, say: "The flow from PC1 to SRV is in the cache", show: show flow monitor MON cache, has: '192\.168\.1\.10 +192\.168\.3\.10'}
+      - {at: srv, say: "Records arrive at SRV from 10.0.0.1", run: timeout 28 tcpdump -nqi eth1 -c 1 udp dst port 9995, has: 10\.0\.0\.1\.\d+ > 192\.168\.3\.10\.9995}
+solution:
+  r1: |
+    flow record REC
+     match ipv4 source address
+     match ipv4 destination address
+     match ipv4 protocol
+     collect counter bytes
+     collect counter packets
+    flow exporter EXP
+     destination 192.168.3.10
+     source Loopback0
+     transport udp 9995
+    flow monitor MON
+     exporter EXP
+     record REC
+    interface Ethernet1/0
+     ip flow monitor MON input

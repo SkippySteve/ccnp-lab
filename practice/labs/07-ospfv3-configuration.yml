@@ -1,0 +1,73 @@
+title: OSPFv3 for IPv6 in two areas
+module: Module 5. OSPFv3 basics
+links: [12, 23]
+scenario: >
+  IPv6 addresses are in place: link 12 is 2001:db8:12::/64, link 23 is 2001:db8:23::/64 and each
+  Loopback0 is 2001:db8::N/128, where N is the router number. IPv6 routing is still off.
+start:
+  r1: |
+    no ipv6 unicast-routing
+    interface Loopback0
+     ipv6 address 2001:DB8::1/128
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:12::1/64
+  r2: |
+    no ipv6 unicast-routing
+    interface Loopback0
+     ipv6 address 2001:DB8::2/128
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:12::2/64
+    interface Ethernet0/2
+     ipv6 address 2001:DB8:23::2/64
+  r3: |
+    no ipv6 unicast-routing
+    interface Loopback0
+     ipv6 address 2001:DB8::3/128
+    interface Ethernet0/1
+     ipv6 address 2001:DB8:23::3/64
+tasks:
+  - do: Enable IPv6 routing, then start OSPFv3 process 1 with router IDs 1.1.1.1, 2.2.2.2 and 3.3.3.3.
+    hint: "ipv6 router ospf 1 and router ospfv3 1 both work. OSPFv3 router IDs still look like IPv4 addresses."
+    checks:
+      - {at: r1, say: "The router ID is 1.1.1.1", show: show ospfv3, has: ID 1\.1\.1\.1}
+      - {at: r2, say: "The router ID is 2.2.2.2", show: show ospfv3, has: ID 2\.2\.2\.2}
+      - {at: r3, say: "The router ID is 3.3.3.3", show: show ospfv3, has: ID 3\.3\.3\.3}
+      - {at: r1 r2 r3, say: "IPv6 routing is on", show: show running-config | include ^ipv6 unicast-routing, has: ^ipv6 unicast-routing}
+  - do: Put link 12 and R1's Loopback0 in area 1. Put link 23 and the loopbacks of R2 and R3 in area 0.
+    hint: "OSPFv3 has no network statement. Assign the area on each interface."
+    checks:
+      - {at: r1, say: "R2 is a FULL neighbor", show: show ospfv3 neighbor, has: '2\.2\.2\.2 .*FULL'}
+      - {at: r3, say: "R2 is a FULL neighbor", show: show ospfv3 neighbor, has: '2\.2\.2\.2 .*FULL'}
+      - {at: r1, say: "Loopback0 and link 12 are in area 1", show: show ospfv3 interface brief, has: ['^Lo0 +1 +\S* *1 ', '^Et0/1 +1 +\S* *1 ']}
+  - do: R1's IPv6 loopback must reach R3's.
+    hint: "R1 should show 2001:DB8::3 as an OI route."
+    checks:
+      - {at: r1, say: "2001:DB8::3 is an inter-area route", show: show ipv6 route ospf, has: '^OI +2001:DB8::3/128'}
+      - {at: r1, say: "R3's loopback answers", ping: "2001:DB8::3", source: "2001:DB8::1"}
+solution:
+  r1: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 1.1.1.1
+    interface Loopback0
+     ipv6 ospf 1 area 1
+    interface Ethernet0/1
+     ipv6 ospf 1 area 1
+  r2: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 2.2.2.2
+    interface Loopback0
+     ipv6 ospf 1 area 0
+    interface Ethernet0/1
+     ipv6 ospf 1 area 1
+    interface Ethernet0/2
+     ipv6 ospf 1 area 0
+  r3: |
+    ipv6 unicast-routing
+    ipv6 router ospf 1
+     router-id 3.3.3.3
+    interface Loopback0
+     ipv6 ospf 1 area 0
+    interface Ethernet0/1
+     ipv6 ospf 1 area 0

@@ -1,0 +1,64 @@
+title: Filter routes between areas and on one router
+module: Module 3. OSPF summarization and filtering
+links: [12, 23, 34]
+scenario: >
+  Link 12 is area 1, link 23 is area 0 and link 34 is area 2. R1 owns 172.16.1.0/24 and
+  172.16.2.0/24. All routes are visible everywhere. Hide some of them without breaking the rest.
+start:
+  r1: |
+    interface Loopback10
+     ip address 172.16.1.1 255.255.255.0
+     ip ospf network point-to-point
+    interface Loopback11
+     ip address 172.16.2.1 255.255.255.0
+     ip ospf network point-to-point
+    router ospf 1
+     network 10.1.12.0 0.0.0.255 area 1
+     network 172.16.0.0 0.0.3.255 area 1
+  r2: |
+    router ospf 1
+     network 10.1.12.0 0.0.0.255 area 1
+     network 10.1.23.0 0.0.0.255 area 0
+     network 10.0.0.2 0.0.0.0 area 0
+  r3: |
+    router ospf 1
+     network 10.1.23.0 0.0.0.255 area 0
+     network 10.0.0.3 0.0.0.0 area 0
+     network 10.1.34.0 0.0.0.255 area 2
+  r4: |
+    router ospf 1
+     network 10.1.34.0 0.0.0.255 area 2
+     network 10.0.0.4 0.0.0.0 area 2
+tasks:
+  - do: Stop 172.16.2.0/24 from leaving area 1. 172.16.1.0/24 must still leave.
+    hint: "On R2, use a prefix list with area 1 filter-list prefix NAME out. A prefix list ends with an implicit deny."
+    checks:
+      - {at: r3, say: "172.16.2.0 is hidden from area 0", show: show ip ospf database summary, lacks: 'Link State ID: 172\.16\.2\.0'}
+      - {at: r3, say: "172.16.1.0 is still advertised", show: show ip ospf database summary, has: 'Link State ID: 172\.16\.1\.0'}
+      - {at: r2, say: "R2 itself keeps the route", show: show ip route 172.16.2.0, has: Routing entry for 172\.16\.2\.0/24}
+  - do: Keep R4's loopback, 10.0.0.4/32, out of area 1. R1 must still learn the other loopbacks.
+    hint: "Same command, other direction: in means into the area."
+    checks:
+      - {at: r1, say: "10.0.0.4 is hidden from R1", show: show ip route ospf, lacks: 10\.0\.0\.4}
+      - {at: r1, say: "10.0.0.2 and 10.0.0.3 are still there", show: show ip route ospf, has: [10\.0\.0\.2, 10\.0\.0\.3]}
+      - {at: r2, say: "R2 still has 10.0.0.4", show: show ip route ospf, has: 10\.0\.0\.4}
+  - do: On R4 only, keep 172.16.1.0/24 out of the routing table while its LSA stays in the database.
+    hint: "A distribute-list in filters what OSPF installs on this router. It does not touch the LSAs."
+    checks:
+      - {at: r4, say: "172.16.1.0 is not in the routing table", show: show ip route ospf, lacks: 172\.16\.1\.0}
+      - {at: r4, say: "Its LSA is still in the database", show: show ip ospf database summary, has: 'Link State ID: 172\.16\.1\.0'}
+      - {at: r4, say: "Other OSPF routes are still installed", show: show ip route ospf, has: 10\.0\.0\.3}
+solution:
+  r2: |
+    ip prefix-list LEAVE-A1 seq 5 deny 172.16.2.0/24
+    ip prefix-list LEAVE-A1 seq 10 permit 0.0.0.0/0 le 32
+    ip prefix-list ENTER-A1 seq 5 deny 10.0.0.4/32
+    ip prefix-list ENTER-A1 seq 10 permit 0.0.0.0/0 le 32
+    router ospf 1
+     area 1 filter-list prefix LEAVE-A1 out
+     area 1 filter-list prefix ENTER-A1 in
+  r4: |
+    ip prefix-list INSTALL seq 5 deny 172.16.1.0/24
+    ip prefix-list INSTALL seq 10 permit 0.0.0.0/0 le 32
+    router ospf 1
+     distribute-list prefix INSTALL in

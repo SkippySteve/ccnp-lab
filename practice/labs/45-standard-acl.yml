@@ -1,0 +1,33 @@
+title: Filter by source with a standard ACL
+module: Module 31. ACL fundamentals
+links: [12, 23]
+scenario: >
+  OSPF connects PC1, PC2 and SRV through R1, R2 and R3. Every host can reach every other host.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r2: *ospf
+  r3: *ospf
+tasks:
+  - do: Block PC1's LAN from reaching SRV's LAN with standard ACL 10. Both must still reach PC2.
+    hint: "A standard ACL sees only the source, so place it close to the destination. Do not forget the implicit deny."
+    checks:
+      - {at: pc1, say: "SRV is blocked", ping: 192.168.3.10, ok: false}
+      - {at: pc1, say: "PC2 still answers", ping: 192.168.2.10}
+      - {at: pc2, say: "PC2 still reaches SRV", ping: 192.168.3.10}
+      - {at: r3, say: "ACL 10 filters traffic leaving Ethernet1/0", show: show ip interface Ethernet1/0, has: 'Outgoing +access list is 10$'}
+  - do: Make one exception. R1's Loopback0, 10.0.0.1, and PC1's gateway, 192.168.1.1, must reach SRV. The rest of the LAN stays blocked.
+    hint: "The first match wins, so the exception for 192.168.1.1 comes before the deny. Edit by sequence number with ip access-list standard 10."
+    checks:
+      - {at: r1, say: "192.168.1.1 reaches SRV", ping: 192.168.3.10, source: 192.168.1.1}
+      - {at: r1, say: "10.0.0.1 reaches SRV", ping: 192.168.3.10, source: 10.0.0.1}
+      - {at: pc1, say: "PC1 is still blocked", ping: 192.168.3.10, ok: false}
+solution:
+  r3: |
+    ip access-list standard 10
+     5 permit host 192.168.1.1
+     10 deny 192.168.1.0 0.0.0.255
+     20 permit any
+    interface Ethernet1/0
+     ip access-group 10 out

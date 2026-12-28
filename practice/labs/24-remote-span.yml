@@ -1,0 +1,35 @@
+title: Carry captured traffic between switches with RSPAN
+module: Module 14. Traffic analysis
+scenario: >
+  PC2 on SW2 pings R2 all the time. The analyzer, SRV, is on another switch: SW3 Ethernet1/3. Use
+  VLAN 99 to carry the copied frames. The trunks are already in place.
+start:
+  pc2: setsid ping -i 0.5 192.168.2.1 >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Create VLAN 99 as an RSPAN VLAN on SW1, SW2 and SW3.
+    hint: "remote-span is a command inside VLAN configuration. Every switch on the path needs it."
+    checks:
+      - {at: sw1 sw2 sw3, say: "VLAN 99 is an RSPAN VLAN", show: show vlan remote-span, has: '^99\b'}
+  - do: On SW2, send both directions of PC2's port, Ethernet1/2, to the RSPAN VLAN with session 1.
+    hint: "monitor session 1 destination remote vlan 99. Some images also ask for a reflector port."
+    checks:
+      - {at: sw2, say: "Session 1 is a remote source session", show: show monitor session 1, has: [Remote Source Session, 'Both +: Et1/2', 'RSPAN VLAN +: 99']}
+  - do: On SW3, deliver VLAN 99 to SRV with session 1, and see PC2's pings in tcpdump.
+    hint: "Here the source is remote vlan 99 and the destination is Ethernet1/3."
+    checks:
+      - {at: sw3, say: "Session 1 is a remote destination session", show: show monitor session 1, has: [Remote Destination Session, 'RSPAN VLAN +: 99', 'Et1/3']}
+      - {at: srv, say: "PC2's pings are visible", run: "timeout 6 tcpdump -nqi eth1 -c 1 'icmp and host 192.168.2.10'", has: 192\.168\.2\.10}
+solution:
+  sw1: |
+    vlan 99
+     remote-span
+  sw2: |
+    vlan 99
+     remote-span
+    monitor session 1 source interface Ethernet1/2 both
+    monitor session 1 destination remote vlan 99
+  sw3: |
+    vlan 99
+     remote-span
+    monitor session 1 source remote vlan 99
+    monitor session 1 destination interface Ethernet1/3

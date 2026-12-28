@@ -1,0 +1,41 @@
+title: Central logging and secure SNMP
+module: Module 12. Syslog and SNMP
+links: [13]
+scenario: >
+  SRV collects syslog messages in /var/log/lab-services.log and polls devices with SNMP. R1 is not
+  monitored yet. OSPF already connects both LANs.
+start:
+  r1: &ospf |
+    router ospf 1
+     network 0.0.0.0 255.255.255.255 area 0
+  r3: *ospf
+  srv: setsid python3 /usr/local/bin/services.py >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: Send R1's syslog messages up to severity informational to SRV (192.168.3.10), sourced from Loopback0.
+    hint: "Leaving configuration mode creates a severity 5 message. Read the log in ./lab srv."
+    checks:
+      - {at: r1, say: "The trap level is informational", show: show logging, has: ['Trap logging: level informational', 'Logging to 192\.168\.3\.10']}
+      - {at: srv, say: "A message arrived from 10.0.0.1", run: cat /var/log/lab-services.log, has: syslog 10\.0\.0\.1}
+  - do: >
+      Create SNMPv3 user netops in group NETOPS, with authentication and encryption required. Use
+      SHA with AuthPass123 and AES 128 with PrivPass123.
+    hint: "The group sets the security level (v3 priv). SNMPv3 users do not appear in show running-config; use show snmp user."
+    checks:
+      - {at: srv, say: "SRV can read the hostname with SNMPv3", run: snmpget -v3 -l authPriv -u netops -a SHA -A AuthPass123 -x AES -X PrivPass123 -t 2 -r 1 10.0.0.1 1.3.6.1.2.1.1.5.0, has: 'STRING: "?r1'}
+      - {at: r1, say: "Group NETOPS requires encryption", show: show snmp group, has: 'groupname: NETOPS +security model:v3 priv'}
+  - do: Allow old tools to read with SNMPv2c community LabRead, from SRV only.
+    hint: "A standard ACL at the end of snmp-server community limits who may use it."
+    checks:
+      - {at: srv, say: "SRV can read with v2c", run: snmpget -v2c -c LabRead -t 2 -r 1 10.0.0.1 1.3.6.1.2.1.1.5.0, has: 'STRING: "?r1'}
+      - {at: pc1, say: "PC1 gets no answer", run: snmpget -v2c -c LabRead -t 1 -r 0 192.168.1.1 1.3.6.1.2.1.1.5.0, has: Timeout}
+solution:
+  r1: |
+    ip access-list standard SNMP-HOSTS
+     permit 192.168.3.10
+    snmp-server group NETOPS v3 priv
+    snmp-server user netops NETOPS v3 auth sha AuthPass123 priv aes 128 PrivPass123
+    snmp-server community LabRead ro SNMP-HOSTS
+    logging trap informational
+    logging source-interface Loopback0
+    logging host 192.168.3.10
+    logging on

@@ -1,0 +1,54 @@
+title: Repair two EtherChannels and build a third
+module: Module 21. Network troubleshooting
+scenario: >
+  Each pair of switches should bundle its two links with LACP. SW1 to SW2 is Port-channel 1 and SW1
+  to SW3 is Port-channel 2, but neither works. SW2 to SW3 has no bundle yet. All ports must trunk.
+start:
+  sw1: |
+    interface range Ethernet0/1 - 2
+     shutdown
+     channel-group 1 mode passive
+    interface range Ethernet0/3 , Ethernet1/0
+     shutdown
+     channel-group 2 mode active
+    interface range Ethernet0/1 - 3 , Ethernet1/0
+     no shutdown
+  sw2: |
+    interface range Ethernet0/1 - 2
+     shutdown
+     channel-group 1 mode passive
+     no shutdown
+  sw3: |
+    interface range Ethernet0/1 - 2
+     shutdown
+     channel-group 2 mode desirable
+     no shutdown
+tasks:
+  - do: Bring up Port-channel 1 between SW1 and SW2 with both links.
+    hint: "Two passive ends wait for each other forever. At least one side must be active."
+    checks:
+      - {at: sw1 sw2, say: "Both links are bundled with LACP", show: show etherchannel 1 summary, has: 'Po1\(SU\) +LACP +Et0/1\(P\) +Et0/2\(P\)'}
+  - do: Bring up Port-channel 2 between SW1 and SW3 with LACP.
+    hint: "desirable belongs to PAgP, which does not talk to LACP. Remove the ports from the group before you change protocol."
+    checks:
+      - {at: sw1, say: "Both links are bundled with LACP", show: show etherchannel 2 summary, has: 'Po2\(SU\) +LACP +Et0/3\(P\) +Et1/0\(P\)'}
+      - {at: sw3, say: "Both links are bundled with LACP", show: show etherchannel 2 summary, has: 'Po2\(SU\) +LACP +Et0/1\(P\) +Et0/2\(P\)'}
+  - do: Build Port-channel 3 between SW2 and SW3 with LACP on Et0/3 and Et1/0 of both switches.
+    hint: "channel-group 3 mode active on both sides."
+    checks:
+      - {at: sw2 sw3, say: "Both links are bundled with LACP", show: show etherchannel 3 summary, has: 'Po3\(SU\) +LACP +Et0/3\(P\) +Et1/0\(P\)'}
+      - {at: sw2, say: "The bundle is a trunk", show: show interfaces trunk, has: '^Po3 .*trunking'}
+solution:
+  sw1: |
+    interface range Ethernet0/1 - 2
+     channel-group 1 mode active
+  sw3: |
+    interface range Ethernet0/1 - 2
+     no channel-group 2
+     channel-group 2 mode active
+     no shutdown
+    interface range Ethernet0/3 , Ethernet1/0
+     channel-group 3 mode active
+  sw2: |
+    interface range Ethernet0/3 , Ethernet1/0
+     channel-group 3 mode active

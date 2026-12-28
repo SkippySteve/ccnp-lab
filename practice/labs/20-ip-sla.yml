@@ -1,0 +1,40 @@
+title: Fail over a static route with IP SLA
+module: Module 13. Monitoring
+links: [12, 23, 13]
+scenario: >
+  R1 has two ways out: link 13 is the main one, and link 12 through R2 is the backup. There is no
+  routing protocol. A static route stays in place even when the far end is dead, so it needs a probe.
+start:
+  r2: |
+    ip route 192.168.3.0 255.255.255.0 10.1.23.3
+    ip route 192.168.1.0 255.255.255.0 10.1.12.1
+  r3: |
+    ip route 192.168.1.0 255.255.255.0 10.1.13.1
+    ip route 192.168.1.0 255.255.255.0 10.1.23.2 10
+tasks:
+  - do: Create IP SLA 1 on R1. Ping 10.1.13.3 from Ethernet0/3 every 5 seconds, forever, starting now.
+    hint: "An SLA does nothing until it is scheduled."
+    checks:
+      - {at: r1, say: "The probe succeeds", show: show ip sla statistics 1, has: ['return code: OK', 'Number of successes: [1-9]']}
+      - {at: r1, say: "It repeats every 5 seconds", show: show ip sla configuration 1, has: 'frequency \(seconds\): 5 '}
+  - do: Follow its reachability with track object 1.
+    hint: "track 1 ip sla 1 reachability"
+    checks:
+      - {at: r1, say: "Track 1 is up", show: show track 1, has: ['IP SLA 1 reachability', Reachability is Up]}
+  - do: >
+      Add a default route to 10.1.13.3 that depends on track 1, and a backup default route to
+      10.1.12.2 with distance 10. Then shut Ethernet0/3 to test it, and bring it back.
+    hint: "The backup is a floating static route. It appears only when the tracked route is withdrawn."
+    checks:
+      - {at: r1, say: "The tracked route is in use", show: show ip route 0.0.0.0, has: '\* 10\.1\.13\.3'}
+      - {at: r1, say: "Both routes are configured", show: show running-config | include ^ip route 0.0.0.0, has: ['10\.1\.13\.3 track 1', '10\.1\.12\.2 10']}
+      - {at: pc1, say: "SRV answers", ping: 192.168.3.10}
+solution:
+  r1: |
+    ip sla 1
+     icmp-echo 10.1.13.3 source-interface Ethernet0/3
+     frequency 5
+    ip sla schedule 1 life forever start-time now
+    track 1 ip sla 1 reachability
+    ip route 0.0.0.0 0.0.0.0 10.1.13.3 track 1
+    ip route 0.0.0.0 0.0.0.0 10.1.12.2 10

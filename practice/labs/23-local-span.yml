@@ -1,0 +1,27 @@
+title: Capture a port with local SPAN
+module: Module 14. Traffic analysis
+scenario: >
+  PC2 was moved to VLAN 14 (192.168.4.20) and pings R4 all the time. R4 is on SW3 Ethernet1/2. SRV
+  is your packet analyzer, on SW3 Ethernet1/3. A switch does not normally show SRV this traffic.
+start: &span
+  sw2: |
+    interface Ethernet1/2
+     switchport access vlan 14
+  pc2: |
+    ip addr flush dev eth1
+    ip addr add 192.168.4.20/24 dev eth1
+    setsid ping -i 0.5 192.168.4.1 >/dev/null 2>&1 </dev/null &
+tasks:
+  - do: On SW3, copy both directions of Ethernet1/2 to Ethernet1/3 with session 1.
+    hint: "monitor session 1 needs one source line and one destination line."
+    checks:
+      - {at: sw3, say: "Session 1 copies Et1/2 to Et1/3", show: show monitor session 1, has: ['Both +: Et1/2', 'Destination Ports +: Et1/3']}
+  - do: Prove it. Run tcpdump -ni eth1 icmp on SRV and watch requests and replies.
+    hint: "Open ./lab srv. A SPAN destination port stops working as a normal port."
+    checks:
+      - {at: srv, say: "PC2's requests are visible", run: "timeout 6 tcpdump -nqi eth1 -c 1 'icmp and src 192.168.4.20'", has: 192\.168\.4\.20 > 192\.168\.4\.1}
+      - {at: srv, say: "R4's replies are visible", run: "timeout 6 tcpdump -nqi eth1 -c 1 'icmp and src 192.168.4.1'", has: 192\.168\.4\.1 > 192\.168\.4\.20}
+solution:
+  sw3: |
+    monitor session 1 source interface Ethernet1/2 both
+    monitor session 1 destination interface Ethernet1/3

@@ -1,0 +1,33 @@
+title: Protect access ports with PortFast and BPDU Guard
+module: Module 20. Spanning tree security
+scenario: >
+  Computers wait 30 seconds for the network after they start, and nothing stops a visitor from
+  plugging in a switch. SW1 needs the protection on one port. SW2 should protect every access port.
+tasks:
+  - do: On SW1, enable PortFast and BPDU Guard on PC1's port, Ethernet1/2, only.
+    hint: "spanning-tree portfast and spanning-tree bpduguard enable. Newer switches say portfast edge. Check with show spanning-tree interface Ethernet1/2 detail."
+    checks:
+      - {at: sw1, say: "Et1/2 is an edge port with BPDU Guard", show: show spanning-tree interface Ethernet1/2 detail, has: ['portfast (edge )?mode', 'Bpdu guard is enabled']}
+      - {at: sw1, say: "Et1/1 is unchanged", show: show spanning-tree interface Ethernet1/1 detail, lacks: ['portfast (edge )?mode', 'Bpdu guard is enabled']}
+  - do: On SW2, enable both features for all access ports with global commands.
+    hint: "The global forms end in default and apply only to ports that are not trunking."
+    checks:
+      - {at: sw2, say: "The global defaults are on", show: show spanning-tree summary, has: ['Portfast Default +is (edge|enabled)', 'BPDU Guard Default +is enabled']}
+      - {at: sw2, say: "Et1/2 inherits them", show: show spanning-tree interface Ethernet1/2 detail, has: 'portfast (edge )?mode by default'}
+      - {at: sw2, say: "Trunk Et0/1 is not an edge port", show: show spanning-tree interface Ethernet0/1 detail, lacks: 'portfast (edge )?mode'}
+  - do: Let SW1 and SW2 re-enable a port 60 seconds after BPDU Guard shuts it.
+    hint: "errdisable recovery has one command for the cause and one for the interval."
+    checks:
+      - {at: sw1 sw2, say: "Recovery is on for bpduguard, every 60 seconds", show: show errdisable recovery, has: ['^bpduguard +Enabled', 'Timer interval: 60 seconds']}
+solution:
+  sw1: |
+    interface Ethernet1/2
+     spanning-tree portfast
+     spanning-tree bpduguard enable
+    errdisable recovery cause bpduguard
+    errdisable recovery interval 60
+  sw2: |
+    spanning-tree portfast default
+    spanning-tree portfast bpduguard default
+    errdisable recovery cause bpduguard
+    errdisable recovery interval 60
