@@ -128,14 +128,16 @@ resize_rootfs: true
         (STATE / "seed.tmp").replace(STATE / "seed.iso")
 
 
-def own_scope():
-    # Agents and some terminals run in a systemd user scope that takes the VM down when it closes.
-    # Elsewhere (SSH, a TTY), leave the VM alone so that it can still outlive logout.
-    command = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+def as_service():
+    # Agent apps stop everything a session started, found by parent process or inherited variables.
+    # A service is started by systemd itself, so it has neither link. A scope would keep both.
+    # Elsewhere (SSH, a TTY), start the VM directly so that it can still outlive logout.
+    command = ["systemd-run", "--user", "--quiet", "--collect"]
     try:
         managed = "/user@" in Path("/proc/self/cgroup").read_text()
-        if managed and sp.run([*command, "true"], capture_output=True).returncode == 0:
-            return [*command, "--description=CCNP lab VM"]
+        if managed and sp.run([*command, "--wait", "true"], capture_output=True).returncode == 0:
+            return [*command, "--service-type=forking", "--same-dir", "--property=UMask=0077",
+                    "--description=CCNP lab VM"]
     except OSError:
         pass
     return []
@@ -148,12 +150,16 @@ def boot():
     doctor()
     prepare()
     (STATE / "pid").unlink(missing_ok=True)
-    run(*own_scope(), "qemu-system-x86_64", "-name", "ccnp-ospf", "-accel", "kvm", "-cpu", "host",
-        "-smp", "4", "-m", "6144", "-display", "none", "-monitor", "none",
-        "-serial", "file:console.log", "-pidfile", "pid", "-daemonize",
-        "-drive", "file=lab.qcow2,if=virtio,format=qcow2",
-        "-drive", "file=seed.iso,media=cdrom,readonly=on,format=raw",
-        "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{PORT}-:22", cwd=STATE)
+    service = as_service()
+    try:
+        run(*service, "qemu-system-x86_64", "-name", "ccnp-ospf", "-accel", "kvm", "-cpu", "host",
+            "-smp", "4", "-m", "6144", "-display", "none", "-monitor", "none",
+            "-serial", "file:console.log", "-pidfile", "pid", "-daemonize",
+            "-drive", "file=lab.qcow2,if=virtio,format=qcow2",
+            "-drive", "file=seed.iso,media=cdrom,readonly=on,format=raw",
+            "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{PORT}-:22", cwd=STATE)
+    except sp.CalledProcessError:
+        sys.exit("QEMU failed to start." + (" See journalctl --user -n 20" if service else ""))
     print("Guest started. Boot log in .vm/console.log")
 
 
